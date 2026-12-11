@@ -1,0 +1,124 @@
+export type SectionId =
+  | 'home'
+  | 'discover'
+  | 'new-releases'
+  | 'playlists'
+  | 'spotify-import'
+  | 'offline'
+  | 'recently-played'
+  | 'live-tv'
+  | 'equalizer'
+  | 'settings';
+
+export type RegionalLanguage =
+  | 'tamil'
+  | 'malayalam'
+  | 'hindi'
+  | 'english'
+  | 'telugu'
+  | 'kannada';
+
+export type StreamingQuality =
+  | 'lossless'
+  | '320kbps'
+  | '160kbps'
+  | '96kbps'
+  | '48kbps';
+
+export type ThemeAccent = 'emerald' | 'amber' | 'crimson' | 'sapphire' | 'violet';
+export type GlassAppearance = 'obsidian' | 'frosted' | 'pure-black';
+
+export interface StreamQualityOption {
+  id: StreamingQuality;
+  label: string;
+  subtitle: string;
+  bitrateLabel: string;
+}
+
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  language: string;
+  year?: string;
+  duration: number;
+  artwork: string;
+  artworkSmall?: string;
+  playCount?: number;
+  hasLyrics?: boolean;
+  isLocal?: boolean;
+  localFormat?: string;
+  streamUrls: {
+    '320kbps'?: string;
+    '160kbps'?: string;
+    '96kbps'?: string;
+    '48kbps'?: string;
+    '12kbps'?: string;
+    localBlobUrl?: string;
+  };
+}
+
+export interface AlbumSummary {
+  id: string;
+  name: string;
+  subtitle: string;
+  language: string;
+  year?: string;
+  artwork: string;
+  type: 'album' | 'playlist' | 'song';
+  songCount?: number;
+  tracks?: Track[];
+}
+
+export interface UserPlaylist {
+  id: string;
+  name: string;
+  description: string;
+  coverUrl: string;
+  source: 'custom' | 'spotify-import' | 'saved';
+  songCount: number;
+  tracks: Track[];
+  updatedAt?: number;
+}
+
+export interface LyricsLine {
+  time: number; // seconds
+  text: string;
+}
+
+export interface LyricsData {
+  synced: LyricsLine[];
+  plain: string[];
+  source: 'lrclib' | 'saavn' | 'none';
+  instrumental?: boolean;
+}
+
+export interface EqPreset {
+  id: string;
+  name: string;
+  bands: number[]; // 10 bands (-12 to +12 dB)
+}
+
+export interface UserSettings {
+  themeAccent: ThemeAccent;
+  glassAppearance: GlassAppearance;
+  streamingQuality: StreamingQuality;
+  crossfadeSeconds: number;
+  interfaceLanguage: string;
+  musicLanguages: RegionalLanguage[];
+  eqPreset: string;
+  eqBands: number[];
+  notificationsEnabled: boolean;
+  audioOutputDeviceId: string;
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  language?: string;
+  artwork?: string;
+  timestamp: number;
+  read: boolean;
+}

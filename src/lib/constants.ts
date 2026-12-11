@@ -1,0 +1,137 @@
+import { EqPreset, RegionalLanguage, StreamQualityOption, ThemeAccent, UserSettings } from '../types/music';
+
+export const MUSIC_API_BASE_URL = 'https://dreamly5api-three.vercel.app/api';
+export const LYRICS_API_BASE_URL = 'https://lrclib.net/api';
+export const ART_API_BASE_URL = 'https://itunes.apple.com/search';
+
+export const TV_URL = 'https://tv23.mukeshlive.workers.dev';
+export const TV_BANNER_URL = 'https://tv23.mukeshlive.workers.dev/image/Dreamly5livetv.png';
+
+export const BRAND_ASSETS = {
+  logo: '/src/assets/images/dreamly_brand_mark_1797011917052.jpg',
+  heroStudio: '/src/assets/images/hero_studio_acoustics_1797011914778.jpg',
+  playlistNights: '/src/assets/images/playlist_regional_nights_1797011917737.jpg',
+  playlistLossless: '/src/assets/images/playlist_lossless_master_1797011916630.jpg',
+};
+
+export const REGIONAL_LANGUAGES: { id: RegionalLanguage; label: string; native: string }[] = [
+  { id: 'tamil', label: 'Tamil', native: 'தமிழ்' },
+  { id: 'malayalam', label: 'Malayalam', native: 'മലയാളം' },
+  { id: 'hindi', label: 'Hindi', native: 'हिन्दी' },
+  { id: 'english', label: 'English', native: 'English' },
+  { id: 'telugu', label: 'Telugu', native: 'తెలుగు' },
+  { id: 'kannada', label: 'Kannada', native: 'ಕನ್ನಡ' },
+];
+
+export const INTERFACE_LANGUAGES = [
+  { id: 'en', label: 'English' },
+  { id: 'ta', label: 'Tamil (தமிழ்)' },
+  { id: 'ml', label: 'Malayalam (മലയാളം)' },
+  { id: 'hi', label: 'Hindi (हिन्दी)' },
+  { id: 'te', label: 'Telugu (తెలుగు)' },
+  { id: 'kn', label: 'Kannada (ಕನ್ನಡ)' },
+];
+
+export const STREAMING_QUALITY_OPTIONS: StreamQualityOption[] = [
+  {
+    id: 'lossless',
+    label: 'Lossless & Master',
+    subtitle: 'Local FLAC/WAV + 320 kbps Master AAC',
+    bitrateLabel: 'FLAC / 320 kbps',
+  },
+  {
+    id: '320kbps',
+    label: 'High-Res 320 kbps',
+    subtitle: 'Maximum streaming fidelity (AAC)',
+    bitrateLabel: '320 kbps AAC',
+  },
+  {
+    id: '160kbps',
+    label: 'Balanced 160 kbps',
+    subtitle: 'Crisp audio with moderate bandwidth',
+    bitrateLabel: '160 kbps AAC',
+  },
+  {
+    id: '96kbps',
+    label: 'Data Saver 96 kbps',
+    subtitle: 'Fast loading on mobile networks',
+    bitrateLabel: '96 kbps AAC',
+  },
+  {
+    id: '48kbps',
+    label: 'Low Bandwidth 48 kbps',
+    subtitle: 'Minimal data usage',
+    bitrateLabel: '48 kbps AAC',
+  },
+];
+
+export const THEME_ACCENTS: Record<
+  ThemeAccent,
+  { name: string; hex: string; rgb: string; ring: string; text: string; bgSoft: string }
+> = {
+  emerald: {
+    name: 'Studio Emerald',
+    hex: '#10b981',
+    rgb: '16 185 129',
+    ring: 'ring-emerald-500/40',
+    text: 'text-emerald-400',
+    bgSoft: 'bg-emerald-500/15',
+  },
+  amber: {
+    name: 'Warm Vinyl Amber',
+    hex: '#f59e0b',
+    rgb: '245 158 11',
+    ring: 'ring-amber-500/40',
+    text: 'text-amber-400',
+    bgSoft: 'bg-amber-500/15',
+  },
+  crimson: {
+    name: 'Velvet Crimson',
+    hex: '#f43f5e',
+    rgb: '244 63 94',
+    ring: 'ring-rose-500/40',
+    text: 'text-rose-400',
+    bgSoft: 'bg-rose-500/15',
+  },
+  sapphire: {
+    name: 'Sapphire Reference',
+    hex: '#38bdf8',
+    rgb: '56 189 248',
+    ring: 'ring-sky-500/40',
+    text: 'text-sky-400',
+    bgSoft: 'bg-sky-500/15',
+  },
+  violet: {
+    name: 'Midnight Violet',
+    hex: '#a78bfa',
+    rgb: '167 139 250',
+    ring: 'ring-violet-500/40',
+    text: 'text-violet-400',
+    bgSoft: 'bg-violet-500/15',
+  },
+};
+
+export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+export const EQ_LABELS = ['32', '64', '125', '250', '500', '1K', '2K', '4K', '8K', '16K'];
+
+export const EQ_PRESETS: EqPreset[] = [
+  { id: 'flat', name: 'Flat Reference', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { id: 'bass-boost', name: 'Deep Bass', bands: [6, 5, 4, 2, 0, 0, 1, 2, 3, 3] },
+  { id: 'studio-vocal', name: 'Studio Vocal', bands: [-2, -1, 0, 2, 4, 5, 4, 2, 1, 0] },
+  { id: 'acoustic', name: 'Acoustic Warmth', bands: [2, 3, 2, 1, 0, 1, 3, 3, 2, 1] },
+  { id: 'electronic', name: 'Electronic Club', bands: [5, 4, 2, 0, -2, 0, 2, 4, 5, 4] },
+  { id: 'late-night', name: 'Late Night', bands: [-4, -2, 1, 3, 3, 2, 1, 0, -2, -3] },
+];
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  themeAccent: 'emerald',
+  glassAppearance: 'obsidian',
+  streamingQuality: '320kbps',
+  crossfadeSeconds: 4,
+  interfaceLanguage: 'en',
+  musicLanguages: ['tamil', 'malayalam', 'hindi', 'english', 'telugu', 'kannada'],
+  eqPreset: 'flat',
+  eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  notificationsEnabled: true,
+  audioOutputDeviceId: 'default',
+};

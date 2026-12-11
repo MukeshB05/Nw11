@@ -1,0 +1,1740 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  Menu,
+  Bell,
+  Play,
+  Plus,
+  Trash2,
+  FolderUp,
+  Sparkles,
+  Heart,
+  History,
+  Disc3,
+  ChevronRight,
+  Search,
+} from 'lucide-react';
+import {
+  AlbumSummary,
+  AppNotification,
+  LyricsData,
+  RegionalLanguage,
+  SectionId,
+  Track,
+  UserPlaylist,
+  UserSettings,
+} from './types/music';
+import {
+  BRAND_ASSETS,
+  DEFAULT_SETTINGS,
+  REGIONAL_LANGUAGES,
+  STREAMING_QUALITY_OPTIONS,
+  THEME_ACCENTS,
+} from './lib/constants';
+import {
+  addTrackToCloudPlaylist,
+  createCloudPlaylist,
+  deleteCloudPlaylist,
+  ensureUserProfile,
+  recordCloudRecentTrack,
+  removeTrackFromCloudPlaylist,
+  saveCloudSettings,
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuth,
+  subscribeFavorites,
+  subscribePlaylists,
+  subscribeRecentlyPlayed,
+  testConnection,
+  toggleCloudFavorite,
+} from './lib/firebase';
+import {
+  ensureTrackStreamable,
+  fetchAlbumTracks,
+  fetchDynamicArtwork,
+  fetchHomeFeed,
+  fetchNewReleases,
+  fetchPlaylistTracks,
+  fetchSmartRecommendations,
+  fetchSongById,
+  fetchTrackLyrics,
+  getBestStreamUrl,
+  searchAlbums,
+  searchPlaylists,
+  searchSongs,
+} from './lib/musicApi';
+import {
+  getAllOfflineTracks,
+  getOfflineTrackBlobUrl,
+  importLocalLosslessFile,
+  OfflineRecord,
+  removeOfflineTrack,
+  saveTrackOffline,
+} from './lib/offlineStorage';
+import { audioEngine } from './lib/audioEngine';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { SlidingMenu } from './components/SlidingMenu';
+import { ArtworkImage } from './components/ArtworkImage';
+import { TrackRow } from './components/TrackRow';
+import { MiniPlayer } from './components/MiniPlayer';
+import { FullPlayer } from './components/FullPlayer';
+import { EqualizerPanel } from './components/EqualizerPanel';
+import { LiveTVView } from './components/LiveTVView';
+import { SpotifyImportView } from './components/SpotifyImportView';
+import { SettingsView } from './components/SettingsView';
+import { PlaylistPickerModal } from './components/PlaylistPickerModal';
+import { CollectionDetailModal } from './components/CollectionDetailModal';
+
+const STORAGE_KEYS = {
+  settings: 'dreamly5_settings_v1',
+  favorites: 'dreamly5_favorites_v1',
+  recents: 'dreamly5_recents_v1',
+  playlists: 'dreamly5_playlists_v1',
+  notifications: 'dreamly5_notifications_v1',
+};
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  // Navigation & layout
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<SectionId>('home');
+  const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Auth & Settings
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState('Local mode');
+  const [settings, setSettings] = useState<UserSettings>(() =>
+    readLocalJson(STORAGE_KEYS.settings, DEFAULT_SETTINGS)
+  );
+
+  // User Library State
+  const [favorites, setFavorites] = useState<Track[]>(() =>
+    readLocalJson(STORAGE_KEYS.favorites, [])
+  );
+  const [recentlyPlayed, setRecentlyPlayed] = useState<Track[]>(() =>
+    readLocalJson(STORAGE_KEYS.recents, [])
+  );
+  const [playlists, setPlaylists] = useState<UserPlaylist[]>(() =>
+    readLocalJson(STORAGE_KEYS.playlists, [])
+  );
+  const [offlineRecords, setOfflineRecords] = useState<OfflineRecord[]>([]);
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
+  const [notifications, setNotifications] = useState<AppNotification[]>(() =>
+    readLocalJson(STORAGE_KEYS.notifications, [])
+  );
+
+  // Catalog & Search State
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<{
+    songs: Track[];
+    albums: AlbumSummary[];
+    playlists: AlbumSummary[];
+  }>({ songs: [], albums: [], playlists: [] });
+  const [searching, setSearching] = useState(false);
+
+  const [homeData, setHomeData] = useState<{
+    trending: AlbumSummary[];
+    playlists: AlbumSummary[];
+    albums: AlbumSummary[];
+    charts: AlbumSummary[];
+  }>({ trending: [], playlists: [], albums: [], charts: [] });
+  const [homeLoading, setHomeLoading] = useState(true);
+  const [recommendations, setRecommendations] = useState<Track[]>([]);
+
+  const [selectedLang, setSelectedLang] = useState<RegionalLanguage>('tamil');
+  const [newReleasesData, setNewReleasesData] = useState<{
+    songs: Track[];
+    albums: AlbumSummary[];
+  }>({ songs: [], albums: [] });
+  const [newReleasesLoading, setNewReleasesLoading] = useState(false);
+
+  // Collection Detail Modal
+  const [openCollection, setOpenCollection] = useState<AlbumSummary | null>(null);
+  const [collectionTracks, setCollectionTracks] = useState<Track[]>([]);
+  const [collectionLoading, setCollectionLoading] = useState(false);
+
+  // Playlist Picker & Creation
+  const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+
+  // Playback State
+  const [queue, setQueue] = useState<Track[]>([]);
+  const [currentTrack, setCurrentTrack] = useState<Track | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(0.85);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('off');
+
+  // Lyrics State
+  const [lyrics, setLyrics] = useState<LyricsData>({ synced: [], plain: [], source: 'none' });
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+
+  // Sleep Timer State
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
+
+  // Live TV Wake Lock Status
+  const [wakeLockStatus, setWakeLockStatus] = useState<'Active' | 'Inactive'>('Inactive');
+
+  // Refs for callbacks inside audioEngine event listeners
+  const queueRef = useRef<Track[]>([]);
+  const currentTrackRef = useRef<Track | null>(null);
+  const repeatModeRef = useRef<'off' | 'all' | 'one'>('off');
+  const shuffleRef = useRef(false);
+  const settingsRef = useRef(settings);
+
+  useEffect(() => {
+    queueRef.current = queue;
+    currentTrackRef.current = currentTrack;
+    repeatModeRef.current = repeatMode;
+    shuffleRef.current = shuffle;
+    settingsRef.current = settings;
+  }, [queue, currentTrack, repeatMode, shuffle, settings]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Apply dynamic theme accent & glass appearance CSS variables
+  useEffect(() => {
+    const accent = THEME_ACCENTS[settings.themeAccent] || THEME_ACCENTS.emerald;
+    const root = document.documentElement;
+    root.style.setProperty('--accent-hex', accent.hex);
+    root.style.setProperty('--accent-rgb', accent.rgb);
+
+    if (settings.glassAppearance === 'pure-black') {
+      root.style.setProperty('--surface-bg', '#000000');
+      root.style.setProperty('--surface-card', 'rgba(12, 12, 14, 0.92)');
+      root.style.setProperty('--surface-elevated', 'rgba(18, 18, 22, 0.95)');
+      root.style.setProperty('--glass-blur', '8px');
+    } else if (settings.glassAppearance === 'frosted') {
+      root.style.setProperty('--surface-bg', '#09090b');
+      root.style.setProperty('--surface-card', 'rgba(28, 28, 35, 0.62)');
+      root.style.setProperty('--surface-elevated', 'rgba(42, 42, 52, 0.72)');
+      root.style.setProperty('--glass-blur', '28px');
+    } else {
+      root.style.setProperty('--surface-bg', '#09090b');
+      root.style.setProperty('--surface-card', 'rgba(24, 24, 27, 0.74)');
+      root.style.setProperty('--surface-elevated', 'rgba(36, 36, 42, 0.85)');
+      root.style.setProperty('--glass-blur', '18px');
+    }
+
+    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+    audioEngine.setCrossfadeSeconds(settings.crossfadeSeconds);
+    audioEngine.setEqBands(settings.eqBands);
+  }, [settings]);
+
+  // Persist local fallbacks
+  useEffect(() => {
+    if (!user) {
+      localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(favorites));
+      localStorage.setItem(STORAGE_KEYS.recents, JSON.stringify(recentlyPlayed));
+      localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(playlists));
+    }
+  }, [favorites, recentlyPlayed, playlists, user]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.notifications, JSON.stringify(notifications));
+  }, [notifications]);
+
+  // Initialize Firebase connection check & Auth subscription
+  useEffect(() => {
+    testConnection();
+    const unsub = subscribeAuth(async (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (firebaseUser) {
+        setSyncStatus('Cloud synced');
+        try {
+          const syncedSettings = await ensureUserProfile(firebaseUser, settingsRef.current);
+          if (syncedSettings) setSettings(syncedSettings);
+        } catch {
+          setSyncStatus('Sync check error');
+        }
+      } else {
+        setSyncStatus('Local storage mode');
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Firestore real-time listeners when authenticated
+  useEffect(() => {
+    if (!authReady || !user) return;
+    const unsubFav = subscribeFavorites(user.uid, (items) => setFavorites(items));
+    const unsubRec = subscribeRecentlyPlayed(user.uid, (items) => setRecentlyPlayed(items));
+    const unsubPl = subscribePlaylists(user.uid, (lists) => setPlaylists(lists));
+    return () => {
+      unsubFav();
+      unsubRec();
+      unsubPl();
+    };
+  }, [authReady, user]);
+
+  // Load offline tracks from IndexedDB
+  const refreshOfflineTracks = useCallback(async () => {
+    const recs = await getAllOfflineTracks();
+    setOfflineRecords(recs.sort((a, b) => b.cachedAt - a.cachedAt));
+  }, []);
+
+  useEffect(() => {
+    refreshOfflineTracks();
+  }, [refreshOfflineTracks]);
+
+  // Load Home Feed & Smart Recommendations
+  useEffect(() => {
+    let active = true;
+    setHomeLoading(true);
+    fetchHomeFeed(settings.musicLanguages)
+      .then((data) => {
+        if (!active) return;
+        setHomeData(data);
+        setHomeLoading(false);
+      })
+      .catch(() => {
+        if (active) setHomeLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [settings.musicLanguages]);
+
+  // Load New Releases for selected language & emit new track notifications
+  useEffect(() => {
+    let active = true;
+    setNewReleasesLoading(true);
+    fetchNewReleases(selectedLang).then((data) => {
+      if (!active) return;
+      setNewReleasesData(data);
+      setNewReleasesLoading(false);
+
+      if (settingsRef.current.notificationsEnabled && data.songs.length > 0) {
+        const latest = data.songs[0];
+        setNotifications((prev) => {
+          if (prev.some((n) => n.id === `rel_${latest.id}`)) return prev;
+          const nextNotif: AppNotification = {
+            id: `rel_${latest.id}`,
+            title: `New ${selectedLang.charAt(0).toUpperCase() + selectedLang.slice(1)} Release`,
+            body: `${latest.title} — ${latest.artist}`,
+            language: selectedLang,
+            artwork: latest.artworkSmall || latest.artwork,
+            timestamp: Date.now(),
+            read: false,
+          };
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            try {
+              new Notification(nextNotif.title, {
+                body: nextNotif.body,
+                icon: nextNotif.artwork || BRAND_ASSETS.logo,
+              });
+            } catch {
+              // ignore iframe notification errors
+            }
+          }
+          return [nextNotif, ...prev].slice(0, 20);
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [selectedLang]);
+
+  // Play track core function
+  const playTrack = useCallback(
+    async (rawTrack: Track, nextQueue?: Track[], withCrossfade = false) => {
+      if (nextQueue && nextQueue.length > 0) {
+        setQueue(nextQueue);
+      } else if (queueRef.current.length === 0) {
+        setQueue([rawTrack]);
+      }
+
+      const resolved = await ensureTrackStreamable(rawTrack);
+      // Prefer offline cached blob if available
+      const offlineBlobUrl = await getOfflineTrackBlobUrl(resolved.id);
+      const playableTrack: Track = offlineBlobUrl
+        ? { ...resolved, streamUrls: { ...resolved.streamUrls, localBlobUrl: offlineBlobUrl } }
+        : resolved;
+
+      const streamUrl = getBestStreamUrl(playableTrack, settingsRef.current.streamingQuality);
+      if (!streamUrl) {
+        showToast('No audio stream available for this item.');
+        return;
+      }
+
+      setCurrentTrack(playableTrack);
+      setCurrentTime(0);
+      setDuration(playableTrack.duration || 0);
+
+      try {
+        await audioEngine.playUrl(streamUrl, withCrossfade);
+      } catch {
+        showToast('Playback blocked or stream unavailable — tap Play again.');
+      }
+
+      // Dynamic artwork check via iTunes Search API if artwork missing
+      if (!playableTrack.artwork) {
+        fetchDynamicArtwork(playableTrack.title, playableTrack.artist).then((art) => {
+          if (art) {
+            setCurrentTrack((prev) => (prev && prev.id === playableTrack.id ? { ...prev, artwork: art } : prev));
+          }
+        });
+      }
+
+      // Update Recently Played
+      setRecentlyPlayed((prev) => [playableTrack, ...prev.filter((t) => t.id !== playableTrack.id)].slice(0, 50));
+      if (user) {
+        recordCloudRecentTrack(user.uid, playableTrack).catch(() => {});
+      }
+
+      // Fetch lyrics + smart recommendations in background
+      setLyricsLoading(true);
+      fetchTrackLyrics(playableTrack)
+        .then((lrc) => setLyrics(lrc))
+        .finally(() => setLyricsLoading(false));
+
+      if (!playableTrack.isLocal) {
+        fetchSmartRecommendations(playableTrack.id).then((recs) => {
+          if (recs.length > 0) setRecommendations(recs);
+        });
+      }
+    },
+    [user, showToast]
+  );
+
+  const playNext = useCallback(
+    (withCrossfade = false) => {
+      const q = queueRef.current;
+      const cur = currentTrackRef.current;
+      if (q.length === 0) return;
+
+      if (repeatModeRef.current === 'one' && cur && !withCrossfade) {
+        audioEngine.seek(0);
+        audioEngine.togglePlay(true);
+        return;
+      }
+
+      const curIdx = cur ? q.findIndex((t) => t.id === cur.id) : -1;
+      let nextIdx = curIdx + 1;
+
+      if (shuffleRef.current && q.length > 1) {
+        do {
+          nextIdx = Math.floor(Math.random() * q.length);
+        } while (nextIdx === curIdx);
+      } else if (nextIdx >= q.length) {
+        if (repeatModeRef.current === 'all') {
+          nextIdx = 0;
+        } else {
+          setIsPlaying(false);
+          return;
+        }
+      }
+
+      playTrack(q[nextIdx], undefined, withCrossfade);
+    },
+    [playTrack]
+  );
+
+  const playPrev = useCallback(() => {
+    const q = queueRef.current;
+    const cur = currentTrackRef.current;
+    if (q.length === 0) return;
+    if (currentTime > 4) {
+      audioEngine.seek(0);
+      return;
+    }
+    const curIdx = cur ? q.findIndex((t) => t.id === cur.id) : 0;
+    const prevIdx = curIdx <= 0 ? q.length - 1 : curIdx - 1;
+    playTrack(q[prevIdx], undefined, false);
+  }, [currentTime, playTrack]);
+
+  // Wire audio engine callbacks
+  useEffect(() => {
+    audioEngine.setCallbacks({
+      onTimeUpdate: (cur, dur) => {
+        setCurrentTime(cur);
+        if (dur > 0) setDuration(dur);
+      },
+      onEnded: () => playNext(false),
+      onCrossfadeTrigger: () => playNext(true),
+      onPlayStateChange: (playing) => setIsPlaying(playing),
+      onError: (msg) => showToast(msg),
+    });
+  }, [playNext, showToast]);
+
+  // Sleep Timer Countdown & Smooth Fade-Out
+  useEffect(() => {
+    if (sleepRemainingSec === null) return;
+    if (sleepRemainingSec <= 0) {
+      audioEngine.togglePlay(false);
+      audioEngine.fadeVolumeForSleep(1);
+      setSleepRemainingSec(null);
+      showToast('Sleep timer finished — playback paused.');
+      return;
+    }
+
+    if (sleepRemainingSec <= 8) {
+      audioEngine.fadeVolumeForSleep(sleepRemainingSec / 8);
+    }
+
+    const timer = setTimeout(() => {
+      setSleepRemainingSec((s) => (s !== null ? s - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [sleepRemainingSec, showToast]);
+
+  const handleUpdateSettings = useCallback(
+    (partial: Partial<UserSettings>) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...partial };
+        if (user) {
+          saveCloudSettings(user.uid, next).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [user]
+  );
+
+  const likedIds = useMemo(() => new Set(favorites.map((f) => f.id)), [favorites]);
+  const offlineIds = useMemo(() => new Set(offlineRecords.map((r) => r.id)), [offlineRecords]);
+
+  const handleToggleLike = useCallback(
+    async (track: Track) => {
+      const isLiked = likedIds.has(track.id);
+      setFavorites((prev) =>
+        isLiked ? prev.filter((t) => t.id !== track.id) : [track, ...prev]
+      );
+      if (user) {
+        await toggleCloudFavorite(user.uid, track, isLiked);
+      }
+      showToast(isLiked ? 'Removed from Favorites' : 'Added to Favorites');
+    },
+    [likedIds, user, showToast]
+  );
+
+  const handleDownloadTrack = useCallback(
+    async (rawTrack: Track) => {
+      if (downloadingIds.has(rawTrack.id)) return;
+      setDownloadingIds((prev) => new Set(prev).add(rawTrack.id));
+      try {
+        const track = await ensureTrackStreamable(rawTrack);
+        const alreadyOffline = offlineIds.has(track.id);
+        await saveTrackOffline(track, settings.streamingQuality, true);
+        await refreshOfflineTracks();
+        showToast(
+          alreadyOffline
+            ? `Saved audio file for "${track.title}"`
+            : `"${track.title}" downloaded for offline listening`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Download failed');
+      } finally {
+        setDownloadingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(rawTrack.id);
+          return next;
+        });
+      }
+    },
+    [downloadingIds, offlineIds, settings.streamingQuality, refreshOfflineTracks, showToast]
+  );
+
+  const handleShareTrack = useCallback(
+    async (track: Track) => {
+      const shareText = `Listen to ${track.title} by ${track.artist} on Dreamly5`;
+      try {
+        if (navigator.share) {
+          await navigator.share({
+            title: track.title,
+            text: shareText,
+            url: window.location.href,
+          });
+        } else {
+          await navigator.clipboard.writeText(`${shareText} — ${window.location.href}`);
+          showToast('Track link copied to clipboard');
+        }
+      } catch {
+        // user cancelled share
+      }
+    },
+    [showToast]
+  );
+
+  const handleAddToExistingPlaylist = async (playlistId: string, track: Track) => {
+    const target = playlists.find((p) => p.id === playlistId);
+    if (!target) return;
+    if (target.tracks.some((t) => t.id === track.id)) {
+      showToast('Track is already in that playlist');
+      return;
+    }
+    setPlaylists((prev) =>
+      prev.map((p) =>
+        p.id === playlistId
+          ? {
+              ...p,
+              tracks: [...p.tracks, track],
+              songCount: p.tracks.length + 1,
+              coverUrl: p.coverUrl || track.artwork,
+            }
+          : p
+      )
+    );
+    if (user) {
+      await addTrackToCloudPlaylist(user.uid, target, track);
+    }
+    showToast(`Added to "${target.name}"`);
+  };
+
+  const handleCreatePlaylist = async (name: string, initialTrack?: Track) => {
+    const newPl: UserPlaylist = {
+      id: `pl_${Date.now()}`,
+      name,
+      description: 'Personal collection',
+      coverUrl: initialTrack?.artwork || BRAND_ASSETS.playlistNights,
+      source: 'custom',
+      songCount: initialTrack ? 1 : 0,
+      tracks: initialTrack ? [initialTrack] : [],
+      updatedAt: Date.now(),
+    };
+    setPlaylists((prev) => [newPl, ...prev]);
+    if (user) {
+      await createCloudPlaylist(user.uid, newPl);
+    }
+    showToast(`Created playlist "${name}"`);
+  };
+
+  const handleSaveImportedPlaylist = async (pl: UserPlaylist) => {
+    setPlaylists((prev) => [pl, ...prev]);
+    if (user) {
+      await createCloudPlaylist(user.uid, pl);
+    }
+    showToast(`Synced "${pl.name}"`);
+  };
+
+  const handleOpenSummary = async (summary: AlbumSummary) => {
+    if (summary.type === 'song') {
+      const song = await fetchSongById(summary.id);
+      if (song) {
+        playTrack(song, [song]);
+      }
+      return;
+    }
+    setOpenCollection(summary);
+    setCollectionLoading(true);
+    setCollectionTracks([]);
+    const res =
+      summary.type === 'playlist'
+        ? await fetchPlaylistTracks(summary.id)
+        : await fetchAlbumTracks(summary.id);
+    if (res.info) setOpenCollection(res.info);
+    setCollectionTracks(res.tracks);
+    setCollectionLoading(false);
+  };
+
+  const handleSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!searchQuery.trim()) return;
+    setActiveSection('discover');
+    setMenuOpen(false);
+    setSearching(true);
+    const [songs, albums, pls] = await Promise.all([
+      searchSongs(searchQuery, 18),
+      searchAlbums(searchQuery, 10),
+      searchPlaylists(searchQuery, 10),
+    ]);
+    setSearchResults({ songs, albums, playlists: pls });
+    setSearching(false);
+  };
+
+  const handleImportLocalAudioFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    let imported = 0;
+    for (const file of Array.from(files)) {
+      await importLocalLosslessFile(file);
+      imported++;
+    }
+    await refreshOfflineTracks();
+    showToast(`Imported ${imported} lossless/local audio file${imported > 1 ? 's' : ''}`);
+  };
+
+  const qualityLabel =
+    STREAMING_QUALITY_OPTIONS.find((q) => q.id === settings.streamingQuality)?.bitrateLabel ||
+    '320 kbps AAC';
+
+  const unreadNotifs = notifications.filter((n) => !n.read).length;
+
+  const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
+
+  return (
+    <ErrorBoundary>
+      <div className="min-h-screen bg-[var(--surface-bg)] text-zinc-100 flex">
+        {/* Sliding Navigation Menu */}
+        <SlidingMenu
+          isOpen={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          activeSection={activeSection}
+          onSelectSection={(sec) => setActiveSection(sec)}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSearchSubmit={handleSearch}
+          userDisplayName={user?.displayName}
+          userPhotoUrl={user?.photoURL}
+          offlineCount={offlineRecords.length}
+          wakeLockActive={wakeLockStatus === 'Active'}
+        />
+
+        {/* Main Viewport */}
+        <div className="flex-1 lg:pl-72 flex flex-col min-w-0">
+          {/* Clean Top Bar (3 zones) */}
+          <header className="sticky top-0 z-20 glass-panel border-b border-white/[0.07] px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMenuOpen(true)}
+                className="lg:hidden min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]"
+                aria-label="Open navigation menu"
+              >
+                <Menu size={20} />
+              </button>
+              <span className="font-display text-base font-semibold text-white truncate capitalize">
+                {activeSection.replace('-', ' ')}
+              </span>
+            </div>
+
+            {/* Quick Inline Search on Desktop */}
+            <form onSubmit={handleSearch} className="hidden md:flex items-center relative w-80">
+              <Search size={15} className="absolute left-3.5 text-zinc-400 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search Tamil, Malayalam, Hindi, English..."
+                className="w-full h-9 pl-9 pr-3 rounded-xl bg-white/[0.05] border border-white/[0.08] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
+              />
+            </form>
+
+            {/* Primary Action: Notification Bell */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen((o) => !o);
+                  setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                }}
+                className="min-h-[40px] min-w-[40px] px-3 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] flex items-center gap-2 text-xs font-medium text-zinc-200"
+                aria-label="New release notifications"
+              >
+                <Bell size={16} className={unreadNotifs > 0 ? 'text-[var(--accent-hex)]' : ''} />
+                {unreadNotifs > 0 && (
+                  <span className="font-mono-tabular text-[var(--accent-hex)]">{unreadNotifs}</span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 top-12 w-80 glass-elevated rounded-2xl p-3 shadow-2xl z-30 space-y-2">
+                  <div className="flex items-center justify-between px-1 pb-2 border-b border-white/[0.08]">
+                    <span className="text-xs font-semibold text-white">New Release Alerts</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifications([])}
+                      className="text-[11px] text-zinc-400 hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  {notifications.length === 0 ? (
+                    <p className="text-xs text-zinc-500 py-4 text-center">
+                      No recent release notifications yet.
+                    </p>
+                  ) : (
+                    <div className="max-h-72 overflow-y-auto space-y-1.5">
+                      {notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            setNotifOpen(false);
+                            if (n.language) setSelectedLang(n.language as RegionalLanguage);
+                            setActiveSection('new-releases');
+                          }}
+                          className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/[0.07] text-left"
+                        >
+                          <ArtworkImage src={n.artwork} alt={n.title} className="w-9 h-9 rounded-lg shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white truncate">{n.title}</p>
+                            <p className="text-[11px] text-zinc-400 truncate">{n.body}</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </header>
+
+          {/* Main Content Scroll Area */}
+          <main className={`flex-1 px-4 sm:px-8 py-6 ${currentTrack ? 'pb-28' : 'pb-12'}`}>
+            {/* HOME SECTION */}
+            {activeSection === 'home' && (
+              <div className="space-y-10 max-w-7xl mx-auto">
+                {/* Studio Hero */}
+                <section className="relative rounded-2xl overflow-hidden border border-white/[0.09] min-h-[260px] flex items-end">
+                  <img
+                    src={BRAND_ASSETS.heroStudio}
+                    alt="Dreamly5 Audio Mastering Studio"
+                    className="absolute inset-0 w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/70 to-black/25" />
+                  <div className="relative z-10 p-6 sm:p-8 w-full flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+                    <div className="space-y-2 max-w-2xl">
+                      <p className="text-xs font-mono-tabular text-[var(--accent-hex)]">
+                        {qualityLabel} · 10-Band Studio EQ · Synced Lyrics
+                      </p>
+                      <h1 className="font-display text-3xl sm:text-4xl font-bold text-white leading-tight [text-wrap:balance]">
+                        High-Fidelity Streaming &amp; Offline Listening
+                      </h1>
+                      <p className="text-sm text-zinc-300">
+                        Explore Tamil, Malayalam, Hindi, English, Telugu, and Kannada releases with crossfade transitions and cloud-synced playlists.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('new-releases')}
+                        className="px-5 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-sm hover:opacity-90 whitespace-nowrap"
+                      >
+                        Explore New Releases
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                {/* Smart Recommendations */}
+                {recommendations.length > 0 && (
+                  <section className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h2 className="font-display text-xl font-bold text-white">
+                          Smart Recommendations
+                        </h2>
+                        <p className="text-xs text-zinc-400">
+                          Curated from your current listening session
+                        </p>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      {recommendations.slice(0, 6).map((t, i) => (
+                        <TrackRow
+                          key={t.id}
+                          track={t}
+                          index={i}
+                          isActive={currentTrack?.id === t.id}
+                          isPlaying={isPlaying}
+                          isLiked={likedIds.has(t.id)}
+                          isOffline={offlineIds.has(t.id)}
+                          isDownloading={downloadingIds.has(t.id)}
+                          onPlay={(tr) => playTrack(tr, recommendations)}
+                          onToggleLike={handleToggleLike}
+                          onAddToPlaylist={(tr) => setPickerTrack(tr)}
+                          onDownload={handleDownloadTrack}
+                          onShare={handleShareTrack}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Trending Now */}
+                <section className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-xl font-bold text-white">Trending &amp; Spotlight</h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('discover')}
+                      className="text-xs font-medium text-zinc-400 hover:text-white inline-flex items-center gap-1"
+                    >
+                      <span>View Discover</span>
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+
+                  {homeLoading ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {Array.from({ length: 5 }).map((_, i) => (
+                        <div key={i} className="aspect-square rounded-2xl bg-white/[0.04] animate-pulse" />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {homeData.trending.slice(0, 10).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleOpenSummary(item)}
+                          className="group glass-panel rounded-2xl p-3 text-left hover:bg-white/[0.06] transition-colors space-y-2.5"
+                        >
+                          <div className="relative aspect-square rounded-xl overflow-hidden">
+                            <ArtworkImage src={item.artwork} alt={item.name} className="w-full h-full group-hover:scale-105 transition-transform duration-300" />
+                            <div className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-[var(--accent-hex)] text-zinc-950 flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all shadow-lg">
+                              <Play size={15} className="fill-current ml-0.5" />
+                            </div>
+                          </div>
+                          <div>
+                            <p className="text-sm font-semibold text-white truncate">{item.name}</p>
+                            <p className="text-xs text-zinc-400 truncate capitalize mt-0.5">
+                              {item.language || item.type}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Top Playlists */}
+                {homeData.playlists.length > 0 && (
+                  <section className="space-y-4">
+                    <h2 className="font-display text-xl font-bold text-white">Featured Playlists</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                      {homeData.playlists.slice(0, 6).map((pl) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => handleOpenSummary(pl)}
+                          className="group glass-panel rounded-2xl p-3 text-left hover:bg-white/[0.06] transition-colors space-y-2.5"
+                        >
+                          <div className="aspect-square rounded-xl overflow-hidden">
+                            <ArtworkImage src={pl.artwork} alt={pl.name} className="w-full h-full group-hover:scale-105 transition-transform duration-300" />
+                          </div>
+                          <div>
+                            <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                            <p className="text-xs text-zinc-400 truncate mt-0.5">{pl.subtitle || 'Playlist'}</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Quick Recently Played & Favorites */}
+                {(recentlyPlayed.length > 0 || favorites.length > 0) && (
+                  <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="glass-panel rounded-2xl p-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                          <History size={17} className="text-[var(--accent-hex)]" />
+                          Recently Played
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('recently-played')}
+                          className="text-xs text-zinc-400 hover:text-white"
+                        >
+                          See all
+                        </button>
+                      </div>
+                      {recentlyPlayed.length === 0 ? (
+                        <p className="text-xs text-zinc-500 py-4">Play any track to start your listening history.</p>
+                      ) : (
+                        <div className="space-y-1">
+                          {recentlyPlayed.slice(0, 4).map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => playTrack(t, recentlyPlayed)}
+                              className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/[0.06] text-left"
+                            >
+                              <ArtworkImage src={t.artworkSmall || t.artwork} alt={t.title} className="w-10 h-10 rounded-lg shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-medium text-white truncate">{t.title}</p>
+                                <p className="text-xs text-zinc-400 truncate">{t.artist}</p>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="glass-panel rounded-2xl p-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
+                          <Heart size={17} className="text-[var(--accent-hex)]" />
+                          Favorites
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('recently-played')}
+                          className="text-xs text-zinc-400 hover:text-white"
+                        >
+                          See all
+                        </button>
+                      </div>
+                      {favorites.length === 0 ? (
+                        <p className="text-xs text-zinc-500 py-4">Like any track to save it to your Favorites.</p>
+                      ) : (
+                        <div className="space-y-1">
+                          {favorites.slice(0, 4).map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => playTrack(t, favorites)}
+                              className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-white/[0.06] text-left"
+                            >
+                              <ArtworkImage src={t.artworkSmall || t.artwork} alt={t.title} className="w-10 h-10 rounded-lg shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-medium text-white truncate">{t.title}</p>
+                                <p className="text-xs text-zinc-400 truncate">{t.artist}</p>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* DISCOVER & REGIONAL COLLECTIONS */}
+            {activeSection === 'discover' && (
+              <div className="space-y-8 max-w-7xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                      Discover &amp; Regional Collections
+                    </h1>
+                    <p className="text-sm text-zinc-400 mt-1">
+                      Search across millions of songs or jump straight into regional music collections.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Regional Collections Grid */}
+                <section className="space-y-3">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Regional Collections
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    {REGIONAL_LANGUAGES.map((lang) => (
+                      <button
+                        key={lang.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedLang(lang.id);
+                          setActiveSection('new-releases');
+                        }}
+                        className="glass-panel rounded-2xl p-4 text-left hover:bg-white/[0.08] border border-white/[0.08] transition-colors space-y-1"
+                      >
+                        <p className="font-display text-base font-bold text-white">{lang.label}</p>
+                        <p className="text-xs text-zinc-400">{lang.native}</p>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                {/* Search Results if active */}
+                {searching ? (
+                  <div className="py-12 text-center text-sm text-zinc-400">Searching catalog...</div>
+                ) : searchResults.songs.length > 0 ? (
+                  <div className="space-y-8">
+                    <section className="space-y-3">
+                      <h2 className="font-display text-xl font-bold text-white">
+                        Songs for &ldquo;{searchQuery}&rdquo;
+                      </h2>
+                      <div className="space-y-1">
+                        {searchResults.songs.map((t, i) => (
+                          <TrackRow
+                            key={t.id}
+                            track={t}
+                            index={i}
+                            isActive={currentTrack?.id === t.id}
+                            isPlaying={isPlaying}
+                            isLiked={likedIds.has(t.id)}
+                            isOffline={offlineIds.has(t.id)}
+                            isDownloading={downloadingIds.has(t.id)}
+                            onPlay={(tr) => playTrack(tr, searchResults.songs)}
+                            onToggleLike={handleToggleLike}
+                            onAddToPlaylist={(tr) => setPickerTrack(tr)}
+                            onDownload={handleDownloadTrack}
+                            onShare={handleShareTrack}
+                          />
+                        ))}
+                      </div>
+                    </section>
+
+                    {searchResults.albums.length > 0 && (
+                      <section className="space-y-3">
+                        <h2 className="font-display text-xl font-bold text-white">Albums</h2>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+                          {searchResults.albums.map((alb) => (
+                            <button
+                              key={alb.id}
+                              type="button"
+                              onClick={() => handleOpenSummary(alb)}
+                              className="glass-panel rounded-2xl p-3 text-left hover:bg-white/[0.06] space-y-2"
+                            >
+                              <ArtworkImage src={alb.artwork} alt={alb.name} className="w-full aspect-square rounded-xl" />
+                              <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
+                              <p className="text-xs text-zinc-400 truncate">{alb.subtitle}</p>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                ) : (
+                  <section className="space-y-4">
+                    <h2 className="font-display text-xl font-bold text-white">Top Charts &amp; Albums</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {[...homeData.charts, ...homeData.albums].slice(0, 15).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleOpenSummary(item)}
+                          className="glass-panel rounded-2xl p-3 text-left hover:bg-white/[0.06] space-y-2.5"
+                        >
+                          <ArtworkImage src={item.artwork} alt={item.name} className="w-full aspect-square rounded-xl" />
+                          <div>
+                            <p className="text-sm font-semibold text-white truncate">{item.name}</p>
+                            <p className="text-xs text-zinc-400 truncate capitalize">
+                              {item.language || item.type}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {/* NEW RELEASES (Tamil, Malayalam, Telugu, Kannada, Hindi, English) */}
+            {activeSection === 'new-releases' && (
+              <div className="space-y-8 max-w-7xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-white flex items-center gap-2.5">
+                      <Sparkles size={24} className="text-[var(--accent-hex)]" />
+                      New Releases
+                    </h1>
+                    <p className="text-sm text-zinc-400 mt-1">
+                      Fresh regional singles, soundtracks, and albums with automatic release notifications.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Language Selector Tabs */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {REGIONAL_LANGUAGES.map((lang) => {
+                    const active = selectedLang === lang.id;
+                    return (
+                      <button
+                        key={lang.id}
+                        type="button"
+                        onClick={() => setSelectedLang(lang.id)}
+                        className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[var(--accent-hex)] text-zinc-950'
+                            : 'bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1] border border-white/[0.07]'
+                        }`}
+                      >
+                        {lang.label} · {lang.native}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {newReleasesLoading ? (
+                  <div className="py-12 text-center text-sm text-zinc-400">
+                    Loading {selectedLang} new releases...
+                  </div>
+                ) : (
+                  <div className="space-y-8">
+                    {newReleasesData.songs.length > 0 && (
+                      <section className="space-y-3">
+                        <h2 className="font-display text-xl font-bold text-white capitalize">
+                          Latest {selectedLang} Songs
+                        </h2>
+                        <div className="space-y-1">
+                          {newReleasesData.songs.map((t, i) => (
+                            <TrackRow
+                              key={t.id}
+                              track={t}
+                              index={i}
+                              isActive={currentTrack?.id === t.id}
+                              isPlaying={isPlaying}
+                              isLiked={likedIds.has(t.id)}
+                              isOffline={offlineIds.has(t.id)}
+                              isDownloading={downloadingIds.has(t.id)}
+                              onPlay={(tr) => playTrack(tr, newReleasesData.songs)}
+                              onToggleLike={handleToggleLike}
+                              onAddToPlaylist={(tr) => setPickerTrack(tr)}
+                              onDownload={handleDownloadTrack}
+                              onShare={handleShareTrack}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    {newReleasesData.albums.length > 0 && (
+                      <section className="space-y-3">
+                        <h2 className="font-display text-xl font-bold text-white capitalize">
+                          New {selectedLang} Albums &amp; Soundtracks
+                        </h2>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                          {newReleasesData.albums.map((alb) => (
+                            <button
+                              key={alb.id}
+                              type="button"
+                              onClick={() => handleOpenSummary(alb)}
+                              className="glass-panel rounded-2xl p-3 text-left hover:bg-white/[0.06] space-y-2.5"
+                            >
+                              <ArtworkImage src={alb.artwork} alt={alb.name} className="w-full aspect-square rounded-xl" />
+                              <div>
+                                <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
+                                <p className="text-xs text-zinc-400 truncate mt-0.5">
+                                  {alb.subtitle || alb.year || 'Album'}
+                                </p>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* PLAYLISTS (Cloud Synced) */}
+            {activeSection === 'playlists' && (
+              <div className="space-y-8 max-w-6xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">Playlists</h1>
+                    <p className="text-sm text-zinc-400 mt-1">
+                      {user
+                        ? 'Synced automatically across your signed-in devices.'
+                        : 'Sign in under Settings to sync playlists to the cloud.'}
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newPlaylistName.trim()) return;
+                      handleCreatePlaylist(newPlaylistName.trim());
+                      setNewPlaylistName('');
+                    }}
+                    className="flex gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={newPlaylistName}
+                      onChange={(e) => setNewPlaylistName(e.target.value)}
+                      placeholder="New playlist name..."
+                      className="h-10 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90 whitespace-nowrap"
+                    >
+                      <Plus size={15} />
+                      <span>Create</span>
+                    </button>
+                  </form>
+                </div>
+
+                {selectedPlaylist ? (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-4 glass-panel rounded-2xl p-5">
+                      <div className="flex items-center gap-4 min-w-0">
+                        <ArtworkImage
+                          src={selectedPlaylist.coverUrl}
+                          alt={selectedPlaylist.name}
+                          className="w-16 h-16 rounded-xl shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <h2 className="font-display text-xl font-bold text-white truncate">
+                            {selectedPlaylist.name}
+                          </h2>
+                          <p className="text-xs text-zinc-400">
+                            {selectedPlaylist.tracks.length} tracks · {selectedPlaylist.source}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {selectedPlaylist.tracks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => playTrack(selectedPlaylist.tracks[0], selectedPlaylist.tracks)}
+                            className="px-4 py-2 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs"
+                          >
+                            Play All
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPlaylistId(null)}
+                          className="px-3.5 py-2 rounded-xl bg-white/[0.07] text-xs font-medium text-zinc-200 hover:bg-white/[0.12]"
+                        >
+                          Back
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      {selectedPlaylist.tracks.length === 0 ? (
+                        <p className="text-sm text-zinc-500 py-8 text-center">
+                          This playlist is empty. Click &ldquo;Playlist&rdquo; on any song to add tracks here.
+                        </p>
+                      ) : (
+                        selectedPlaylist.tracks.map((t, i) => (
+                          <div key={t.id} className="flex items-center gap-2">
+                            <div className="flex-1 min-w-0">
+                              <TrackRow
+                                track={t}
+                                index={i}
+                                isActive={currentTrack?.id === t.id}
+                                isPlaying={isPlaying}
+                                isLiked={likedIds.has(t.id)}
+                                isOffline={offlineIds.has(t.id)}
+                                isDownloading={downloadingIds.has(t.id)}
+                                onPlay={(tr) => playTrack(tr, selectedPlaylist.tracks)}
+                                onToggleLike={handleToggleLike}
+                                onAddToPlaylist={(tr) => setPickerTrack(tr)}
+                                onDownload={handleDownloadTrack}
+                                onShare={handleShareTrack}
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setPlaylists((prev) =>
+                                  prev.map((p) =>
+                                    p.id === selectedPlaylist.id
+                                      ? {
+                                          ...p,
+                                          tracks: p.tracks.filter((x) => x.id !== t.id),
+                                          songCount: Math.max(0, p.tracks.length - 1),
+                                        }
+                                      : p
+                                  )
+                                );
+                                if (user) {
+                                  await removeTrackFromCloudPlaylist(user.uid, selectedPlaylist, t.id);
+                                }
+                              }}
+                              className="p-2 rounded-lg text-zinc-500 hover:text-rose-400"
+                              title="Remove from playlist"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                ) : playlists.length === 0 ? (
+                  <div className="glass-panel rounded-2xl p-10 text-center space-y-3">
+                    <Disc3 size={36} className="mx-auto text-zinc-500" />
+                    <p className="text-base font-medium text-white">No playlists yet</p>
+                    <p className="text-xs text-zinc-400 max-w-sm mx-auto">
+                      Create a custom playlist above or import one from Spotify.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {playlists.map((pl) => (
+                      <div
+                        key={pl.id}
+                        className="glass-panel rounded-2xl p-4 flex items-center justify-between gap-3 hover:bg-white/[0.06] transition-colors"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPlaylistId(pl.id)}
+                          className="flex items-center gap-3.5 min-w-0 flex-1 text-left"
+                        >
+                          <ArtworkImage
+                            src={pl.coverUrl || pl.tracks[0]?.artwork || BRAND_ASSETS.playlistNights}
+                            alt={pl.name}
+                            className="w-14 h-14 rounded-xl shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                            <p className="text-xs text-zinc-400 font-mono-tabular mt-0.5">
+                              {pl.tracks.length} tracks
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setPlaylists((prev) => prev.filter((x) => x.id !== pl.id));
+                            if (user) await deleteCloudPlaylist(user.uid, pl.id);
+                          }}
+                          className="p-2 rounded-lg text-zinc-500 hover:text-rose-400"
+                          aria-label={`Delete ${pl.name}`}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SPOTIFY IMPORT */}
+            {activeSection === 'spotify-import' && (
+              <SpotifyImportView
+                onSavePlaylist={handleSaveImportedPlaylist}
+                onPlayQueue={(tracks, idx = 0) => playTrack(tracks[idx], tracks)}
+              />
+            )}
+
+            {/* OFFLINE & LOSSLESS */}
+            {activeSection === 'offline' && (
+              <div className="space-y-8 max-w-6xl mx-auto">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                      Offline &amp; Lossless Library
+                    </h1>
+                    <p className="text-sm text-zinc-400 mt-1">
+                      Downloaded tracks cached in browser storage plus local FLAC, WAV, and Master audio files.
+                    </p>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs cursor-pointer hover:opacity-90 whitespace-nowrap shrink-0 self-start sm:self-auto">
+                    <FolderUp size={15} />
+                    <span>Import Local FLAC / WAV / MP3</span>
+                    <input
+                      type="file"
+                      accept="audio/*,.flac,.wav,.mp3,.m4a,.aac,.ogg"
+                      multiple
+                      onChange={handleImportLocalAudioFiles}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {offlineRecords.length === 0 ? (
+                  <div className="glass-panel rounded-2xl p-10 text-center space-y-2">
+                    <p className="text-base font-medium text-white">No offline tracks cached yet</p>
+                    <p className="text-xs text-zinc-400 max-w-md mx-auto">
+                      Click Download on any song to store it offline and export the audio file, or import your local FLAC/WAV files above.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {offlineRecords.map((rec, i) => (
+                      <div key={rec.id} className="flex items-center gap-2">
+                        <div className="flex-1 min-w-0">
+                          <TrackRow
+                            track={rec.track}
+                            index={i}
+                            isActive={currentTrack?.id === rec.track.id}
+                            isPlaying={isPlaying}
+                            isLiked={likedIds.has(rec.track.id)}
+                            isOffline={true}
+                            isDownloading={downloadingIds.has(rec.track.id)}
+                            onPlay={(tr) =>
+                              playTrack(
+                                tr,
+                                offlineRecords.map((r) => r.track)
+                              )
+                            }
+                            onToggleLike={handleToggleLike}
+                            onAddToPlaylist={(tr) => setPickerTrack(tr)}
+                            onDownload={handleDownloadTrack}
+                            onShare={handleShareTrack}
+                          />
+                        </div>
+                        <span className="hidden md:inline-block text-xs font-mono-tabular text-zinc-500 w-20 text-right">
+                          {(rec.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await removeOfflineTrack(rec.id);
+                            await refreshOfflineTracks();
+                            showToast('Removed from offline storage');
+                          }}
+                          className="p-2 rounded-lg text-zinc-500 hover:text-rose-400"
+                          title="Delete offline cache"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* RECENTLY PLAYED & FAVORITES */}
+            {activeSection === 'recently-played' && (
+              <div className="space-y-10 max-w-6xl mx-auto">
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                    Recently Played &amp; Favorites
+                  </h1>
+                  <p className="text-sm text-zinc-400 mt-1">
+                    Your listening history, liked tracks, and personalized recommendations.
+                  </p>
+                </div>
+
+                <section className="space-y-3">
+                  <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
+                    <Heart size={18} className="text-[var(--accent-hex)]" />
+                    Favorites ({favorites.length})
+                  </h2>
+                  {favorites.length === 0 ? (
+                    <p className="text-sm text-zinc-500 py-4">No favorite songs yet.</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {favorites.map((t, i) => (
+                        <TrackRow
+                          key={t.id}
+                          track={t}
+                          index={i}
+                          isActive={currentTrack?.id === t.id}
+                          isPlaying={isPlaying}
+                          isLiked={true}
+                          isOffline={offlineIds.has(t.id)}
+                          isDownloading={downloadingIds.has(t.id)}
+                          onPlay={(tr) => playTrack(tr, favorites)}
+                          onToggleLike={handleToggleLike}
+                          onAddToPlaylist={(tr) => setPickerTrack(tr)}
+                          onDownload={handleDownloadTrack}
+                          onShare={handleShareTrack}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="space-y-3">
+                  <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
+                    <History size={18} className="text-[var(--accent-hex)]" />
+                    Recently Played ({recentlyPlayed.length})
+                  </h2>
+                  {recentlyPlayed.length === 0 ? (
+                    <p className="text-sm text-zinc-500 py-4">No playback history yet.</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {recentlyPlayed.map((t, i) => (
+                        <TrackRow
+                          key={`${t.id}-${i}`}
+                          track={t}
+                          index={i}
+                          isActive={currentTrack?.id === t.id}
+                          isPlaying={isPlaying}
+                          isLiked={likedIds.has(t.id)}
+                          isOffline={offlineIds.has(t.id)}
+                          isDownloading={downloadingIds.has(t.id)}
+                          onPlay={(tr) => playTrack(tr, recentlyPlayed)}
+                          onToggleLike={handleToggleLike}
+                          onAddToPlaylist={(tr) => setPickerTrack(tr)}
+                          onDownload={handleDownloadTrack}
+                          onShare={handleShareTrack}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {/* LIVE TV */}
+            {activeSection === 'live-tv' && (
+              <LiveTVView
+                wakeLockStatus={wakeLockStatus}
+                onWakeLockStatusChange={setWakeLockStatus}
+                onPauseMusic={() => {
+                  audioEngine.togglePlay(false).catch(() => {});
+                }}
+              />
+            )}
+
+            {/* EQUALIZER */}
+            {activeSection === 'equalizer' && (
+              <EqualizerPanel
+                eqPreset={settings.eqPreset}
+                eqBands={settings.eqBands}
+                crossfadeSeconds={settings.crossfadeSeconds}
+                isPlaying={isPlaying}
+                onChangePreset={(presetId, bands) =>
+                  handleUpdateSettings({ eqPreset: presetId, eqBands: bands })
+                }
+                onChangeBand={(idx, val) => {
+                  const nextBands = [...settings.eqBands];
+                  nextBands[idx] = val;
+                  handleUpdateSettings({ eqPreset: 'custom', eqBands: nextBands });
+                }}
+                onChangeCrossfade={(sec) => handleUpdateSettings({ crossfadeSeconds: sec })}
+              />
+            )}
+
+            {/* SETTINGS */}
+            {activeSection === 'settings' && (
+              <SettingsView
+                user={user}
+                settings={settings}
+                syncStatus={syncStatus}
+                onUpdateSettings={handleUpdateSettings}
+                onSignIn={async () => {
+                  try {
+                    await signInWithGoogle();
+                    showToast('Connected Google Cloud Sync');
+                  } catch {
+                    showToast('Sign-in cancelled or blocked');
+                  }
+                }}
+                onSignOut={async () => {
+                  await signOutUser();
+                  showToast('Signed out of Cloud Sync');
+                }}
+                onRequestNotifications={async () => {
+                  if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                    await Notification.requestPermission().catch(() => {});
+                  }
+                  handleUpdateSettings({ notificationsEnabled: !settings.notificationsEnabled });
+                  showToast(
+                    !settings.notificationsEnabled
+                      ? 'New release notifications enabled'
+                      : 'New release notifications muted'
+                  );
+                }}
+              />
+            )}
+          </main>
+        </div>
+
+        {/* Mini Player */}
+        <MiniPlayer
+          track={currentTrack}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          isLiked={currentTrack ? likedIds.has(currentTrack.id) : false}
+          qualityLabel={qualityLabel}
+          sleepRemainingSec={sleepRemainingSec}
+          onTogglePlay={() => audioEngine.togglePlay()}
+          onPrev={playPrev}
+          onNext={() => playNext(false)}
+          onToggleLike={handleToggleLike}
+          onExpand={() => setFullPlayerOpen(true)}
+        />
+
+        {/* Full Screen Player + Auto-Scrolling Synced Lyrics */}
+        <FullPlayer
+          isOpen={fullPlayerOpen}
+          onClose={() => setFullPlayerOpen(false)}
+          track={currentTrack}
+          queue={queue}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          volume={volume}
+          shuffle={shuffle}
+          repeatMode={repeatMode}
+          crossfadeSeconds={settings.crossfadeSeconds}
+          qualityLabel={qualityLabel}
+          lyrics={lyrics}
+          lyricsLoading={lyricsLoading}
+          isLiked={currentTrack ? likedIds.has(currentTrack.id) : false}
+          isOffline={currentTrack ? offlineIds.has(currentTrack.id) : false}
+          isDownloading={currentTrack ? downloadingIds.has(currentTrack.id) : false}
+          sleepRemainingSec={sleepRemainingSec}
+          onSetSleepTimer={(mins) => {
+            if (mins === null) {
+              setSleepRemainingSec(null);
+              audioEngine.fadeVolumeForSleep(1);
+              showToast('Sleep timer turned off');
+            } else {
+              setSleepRemainingSec(mins * 60);
+              showToast(`Sleep timer set for ${mins} minutes`);
+            }
+          }}
+          onTogglePlay={() => audioEngine.togglePlay()}
+          onPrev={playPrev}
+          onNext={() => playNext(false)}
+          onSeek={(sec) => audioEngine.seek(sec)}
+          onVolumeChange={(v) => {
+            setVolume(v);
+            audioEngine.setVolume(v);
+          }}
+          onToggleShuffle={() => setShuffle((s) => !s)}
+          onCycleRepeat={() =>
+            setRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
+          }
+          onToggleLike={handleToggleLike}
+          onAddToPlaylist={(tr) => setPickerTrack(tr)}
+          onDownload={handleDownloadTrack}
+          onShare={handleShareTrack}
+          onPlayQueueTrack={(tr) => playTrack(tr)}
+          onOpenEqualizer={() => setActiveSection('equalizer')}
+        />
+
+        {/* Album / Playlist Detail Modal */}
+        <CollectionDetailModal
+          collection={openCollection}
+          tracks={collectionTracks}
+          loading={collectionLoading}
+          currentTrackId={currentTrack?.id}
+          isPlaying={isPlaying}
+          likedIds={likedIds}
+          offlineIds={offlineIds}
+          downloadingIds={downloadingIds}
+          onClose={() => setOpenCollection(null)}
+          onPlayTrack={(tr, list) => playTrack(tr, list)}
+          onToggleLike={handleToggleLike}
+          onAddToPlaylist={(tr) => setPickerTrack(tr)}
+          onDownload={handleDownloadTrack}
+          onShare={handleShareTrack}
+        />
+
+        {/* Add-to-Playlist Picker Modal */}
+        <PlaylistPickerModal
+          track={pickerTrack}
+          playlists={playlists}
+          onClose={() => setPickerTrack(null)}
+          onAddToExisting={handleAddToExistingPlaylist}
+          onCreateAndAdd={(name, tr) => handleCreatePlaylist(name, tr)}
+        />
+
+        {/* Toast Notification */}
+        {toast && (
+          <div className="fixed bottom-20 right-5 z-50 glass-elevated px-4 py-2.5 rounded-xl text-xs font-medium text-white shadow-xl border border-white/[0.12]">
+            {toast}
+          </div>
+        )}
+      </div>
+    </ErrorBoundary>
+  );
+}

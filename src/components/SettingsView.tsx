@@ -1,0 +1,344 @@
+import { useEffect, useState } from 'react';
+import { User } from 'firebase/auth';
+import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check } from 'lucide-react';
+import {
+  GlassAppearance,
+  RegionalLanguage,
+  ThemeAccent,
+  UserSettings,
+} from '../types/music';
+import {
+  INTERFACE_LANGUAGES,
+  REGIONAL_LANGUAGES,
+  STREAMING_QUALITY_OPTIONS,
+  THEME_ACCENTS,
+} from '../lib/constants';
+import { audioEngine } from '../lib/audioEngine';
+
+interface SettingsViewProps {
+  user: User | null;
+  settings: UserSettings;
+  syncStatus: string;
+  onUpdateSettings: (partial: Partial<UserSettings>) => void;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onRequestNotifications: () => void;
+}
+
+export function SettingsView({
+  user,
+  settings,
+  syncStatus,
+  onUpdateSettings,
+  onSignIn,
+  onSignOut,
+  onRequestNotifications,
+}: SettingsViewProps) {
+  const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceStatus, setDeviceStatus] = useState('');
+
+  useEffect(() => {
+    const loadDevices = async () => {
+      try {
+        if (!navigator.mediaDevices?.enumerateDevices) return;
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        setOutputDevices(devs.filter((d) => d.kind === 'audiooutput'));
+      } catch {
+        // ignore if unsupported
+      }
+    };
+    loadDevices();
+  }, []);
+
+  const toggleMusicLanguage = (lang: RegionalLanguage) => {
+    const exists = settings.musicLanguages.includes(lang);
+    const next = exists
+      ? settings.musicLanguages.filter((l) => l !== lang)
+      : [...settings.musicLanguages, lang];
+    if (next.length > 0) {
+      onUpdateSettings({ musicLanguages: next });
+    }
+  };
+
+  const handleOutputDeviceChange = async (deviceId: string) => {
+    onUpdateSettings({ audioOutputDeviceId: deviceId });
+    const ok = await audioEngine.setOutputDevice(deviceId);
+    setDeviceStatus(ok ? 'Audio output switched' : 'Using system default output');
+    setTimeout(() => setDeviceStatus(''), 2500);
+  };
+
+  return (
+    <div className="space-y-8 max-w-4xl">
+      <div>
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">Settings</h1>
+        <p className="text-sm text-zinc-400 mt-1">
+          Configure cloud sync, regional languages, glass theme, audio fidelity, and output routing.
+        </p>
+      </div>
+
+      {/* 1. Cross-Device Sync */}
+      <section className="glass-panel rounded-2xl p-6 space-y-4">
+        <div className="flex items-center gap-2.5 text-white font-display font-semibold text-lg">
+          <Cloud size={19} className="text-[var(--accent-hex)]" />
+          <h2>Cross-Device Sync</h2>
+        </div>
+
+        {user ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+            <div className="flex items-center gap-3.5">
+              {user.photoURL && (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'Account'}
+                  referrerPolicy="no-referrer"
+                  className="w-11 h-11 rounded-full ring-1 ring-white/20 object-cover"
+                />
+              )}
+              <div>
+                <p className="text-sm font-semibold text-white">{user.displayName}</p>
+                <p className="text-xs text-zinc-400">
+                  {user.email} · {syncStatus}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-zinc-200 whitespace-nowrap self-start sm:self-auto"
+            >
+              <LogOut size={14} />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
+            <p className="text-sm text-zinc-400">
+              Sign in with Google to sync playlists, favorites, recently played history, and equalizer settings across devices.
+            </p>
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="px-4 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90 whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              Connect Google Account
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* 2. Interface & Music Languages */}
+      <section className="glass-panel rounded-2xl p-6 space-y-5">
+        <div className="flex items-center gap-2.5 text-white font-display font-semibold text-lg">
+          <Globe size={19} className="text-[var(--accent-hex)]" />
+          <h2>Interface &amp; Music Languages</h2>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs font-medium text-zinc-400 block">Interface Language</label>
+          <select
+            value={settings.interfaceLanguage}
+            onChange={(e) => onUpdateSettings({ interfaceLanguage: e.target.value })}
+            className="w-full sm:w-72 h-10 px-3 rounded-xl bg-zinc-900 border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[var(--accent-hex)]"
+          >
+            {INTERFACE_LANGUAGES.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="space-y-2.5">
+          <p className="text-xs font-medium text-zinc-400">
+            Preferred Regional Music Collections &amp; New Release Alerts
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {REGIONAL_LANGUAGES.map((lang) => {
+              const selected = settings.musicLanguages.includes(lang.id);
+              return (
+                <button
+                  key={lang.id}
+                  type="button"
+                  onClick={() => toggleMusicLanguage(lang.id)}
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left transition-colors ${
+                    selected
+                      ? 'border-[var(--accent-hex)] bg-white/[0.08] text-white'
+                      : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <span className="text-sm font-medium">{lang.label}</span>
+                  <span className="text-xs text-zinc-500">{lang.native}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Themes & Glass Appearance */}
+      <section className="glass-panel rounded-2xl p-6 space-y-5">
+        <div className="flex items-center gap-2.5 text-white font-display font-semibold text-lg">
+          <Palette size={19} className="text-[var(--accent-hex)]" />
+          <h2>Themes &amp; Glass Appearance</h2>
+        </div>
+
+        <div className="space-y-2.5">
+          <p className="text-xs font-medium text-zinc-400">Studio Accent</p>
+          <div className="flex flex-wrap gap-2.5">
+            {(Object.keys(THEME_ACCENTS) as ThemeAccent[]).map((key) => {
+              const t = THEME_ACCENTS[key];
+              const active = settings.themeAccent === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => onUpdateSettings({ themeAccent: key })}
+                  className={`inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl border text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-white/40 bg-white/[0.1] text-white'
+                      : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-full shrink-0"
+                    style={{ backgroundColor: t.hex }}
+                  />
+                  <span>{t.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <p className="text-xs font-medium text-zinc-400">Glass Surface Mode</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {(
+              [
+                { id: 'obsidian', title: 'Obsidian Glass', desc: 'Balanced translucent blur' },
+                { id: 'frosted', title: 'Frosted Studio', desc: 'Deep 28px atmospheric blur' },
+                { id: 'pure-black', title: 'Pure OLED Black', desc: 'Zero-glare deep matte black' },
+              ] as { id: GlassAppearance; title: string; desc: string }[]
+            ).map((opt) => {
+              const active = settings.glassAppearance === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ glassAppearance: opt.id })}
+                  className={`p-3.5 rounded-xl border text-left transition-colors ${
+                    active
+                      ? 'border-[var(--accent-hex)] bg-white/[0.08]'
+                      : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-white">{opt.title}</p>
+                  <p className="text-xs text-zinc-400 mt-0.5">{opt.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Streaming Quality & Audio Output Device */}
+      <section className="glass-panel rounded-2xl p-6 space-y-5">
+        <div className="flex items-center gap-2.5 text-white font-display font-semibold text-lg">
+          <Speaker size={19} className="text-[var(--accent-hex)]" />
+          <h2>Streaming Quality &amp; Audio Output Device</h2>
+        </div>
+
+        <div className="space-y-2">
+          {STREAMING_QUALITY_OPTIONS.map((q) => {
+            const active = settings.streamingQuality === q.id;
+            return (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => onUpdateSettings({ streamingQuality: q.id })}
+                className={`w-full flex items-center justify-between gap-4 p-3.5 rounded-xl border text-left transition-colors ${
+                  active
+                    ? 'border-[var(--accent-hex)] bg-white/[0.08]'
+                    : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'
+                }`}
+              >
+                <div>
+                  <p className="text-sm font-semibold text-white">{q.label}</p>
+                  <p className="text-xs text-zinc-400 mt-0.5">{q.subtitle}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-mono-tabular text-zinc-400 hidden sm:inline">
+                    {q.bitrateLabel}
+                  </span>
+                  {active && <Check size={16} className="text-[var(--accent-hex)]" />}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="pt-2 border-t border-white/[0.07] grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-zinc-400 block">Audio Output Device</label>
+            <select
+              value={settings.audioOutputDeviceId}
+              onChange={(e) => handleOutputDeviceChange(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl bg-zinc-900 border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[var(--accent-hex)]"
+            >
+              <option value="default">System Default Output</option>
+              {outputDevices.map((dev, idx) => (
+                <option key={dev.deviceId || idx} value={dev.deviceId}>
+                  {dev.label || `Audio Output ${idx + 1}`}
+                </option>
+              ))}
+            </select>
+            {deviceStatus && <p className="text-xs text-[var(--accent-hex)]">{deviceStatus}</p>}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-zinc-400">Crossfade Duration</label>
+              <span className="text-xs font-mono-tabular text-zinc-300">
+                {settings.crossfadeSeconds === 0 ? 'Off' : `${settings.crossfadeSeconds}s`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={12}
+              step={1}
+              value={settings.crossfadeSeconds}
+              onChange={(e) => onUpdateSettings({ crossfadeSeconds: Number(e.target.value) })}
+              className="w-full studio-slider mt-2"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* 5. Notifications */}
+      <section className="glass-panel rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
+            <Bell size={17} className="text-[var(--accent-hex)]" />
+            <h2>New Track &amp; Album Release Alerts</h2>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Receive notifications when new songs, playlists, or albums drop in your selected regional languages.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onRequestNotifications}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            settings.notificationsEnabled
+              ? 'bg-[var(--accent-hex)] text-zinc-950'
+              : 'bg-white/[0.08] text-zinc-200 hover:bg-white/[0.14]'
+          }`}
+        >
+          {settings.notificationsEnabled ? 'Alerts Active' : 'Enable Alerts'}
+        </button>
+      </section>
+    </div>
+  );
+}

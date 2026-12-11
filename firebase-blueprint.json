@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile and cross-device synced audio, theme, and language settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 600 },
+        "themeAccent": { "type": "string", "enum": ["emerald", "amber", "crimson", "sapphire", "violet"] },
+        "glassAppearance": { "type": "string", "enum": ["obsidian", "frosted", "pure-black"] },
+        "streamingQuality": { "type": "string", "enum": ["lossless", "320kbps", "160kbps", "96kbps", "48kbps"] },
+        "crossfadeSeconds": { "type": "number" },
+        "interfaceLanguage": { "type": "string", "maxLength": 32 },
+        "musicLanguages": { "type": "array" },
+        "eqPreset": { "type": "string", "maxLength": 40 },
+        "eqBands": { "type": "array" },
+        "notificationsEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "themeAccent", "glassAppearance", "streamingQuality", "crossfadeSeconds", "createdAt", "updatedAt"]
+    },
+    "Playlist": {
+      "title": "Playlist",
+      "description": "Cloud-synced playlist owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "coverUrl": { "type": "string", "maxLength": 600 },
+        "source": { "type": "string", "enum": ["custom", "spotify-import", "saved"] },
+        "songCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "source", "songCount", "createdAt", "updatedAt"]
+    },
+    "SyncedTrack": {
+      "title": "SyncedTrack",
+      "description": "Track item stored in a playlist, favorites, or recently played collection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "album": { "type": "string", "maxLength": 200 },
+        "language": { "type": "string", "maxLength": 40 },
+        "duration": { "type": "number" },
+        "artwork": { "type": "string", "maxLength": 600 },
+        "streamUrl320": { "type": "string", "maxLength": 600 },
+        "streamUrl160": { "type": "string", "maxLength": 600 },
+        "streamUrl96": { "type": "string", "maxLength": 600 },
+        "streamUrl48": { "type": "string", "maxLength": 600 },
+        "syncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "artist", "duration", "syncedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user settings, audio preferences, and profile."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/Playlist" },
+      "description": "User-owned cloud-synced playlists."
+    },
+    "/users/{userId}/playlists/{playlistId}/tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/SyncedTrack" },
+      "description": "Tracks inside a user playlist."
+    },
+    "/users/{userId}/favorites/{trackId}": {
+      "schema": { "$ref": "#/entities/SyncedTrack" },
+      "description": "User liked/favorite tracks synced across devices."
+    },
+    "/users/{userId}/recentlyPlayed/{trackId}": {
+      "schema": { "$ref": "#/entities/SyncedTrack" },
+      "description": "User recently played tracks synced across devices."
+    }
+  }
+}
