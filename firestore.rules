@@ -64,7 +64,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'email', 'photoURL', 'themeAccent', 'glassAppearance',
           'streamingQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
-          'eqPreset', 'eqBands', 'notificationsEnabled', 'createdAt', 'updatedAt'
+          'eqPreset', 'eqBands', 'notificationsEnabled', 'autoFullScreen', 'rgbCoverBackground',
+          'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -79,6 +80,8 @@ service cloud.firestore {
         && (!('eqPreset' in data) || (data.eqPreset is string && data.eqPreset.size() <= 40))
         && (!('eqBands' in data) || isValidEqBands(data.eqBands))
         && (!('notificationsEnabled' in data) || data.notificationsEnabled is bool)
+        && (!('autoFullScreen' in data) || data.autoFullScreen is bool)
+        && (!('rgbCoverBackground' in data) || data.rgbCoverBackground is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -135,7 +138,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'email', 'photoURL', 'themeAccent', 'glassAppearance',
           'streamingQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
-          'eqPreset', 'eqBands', 'notificationsEnabled', 'updatedAt'
+          'eqPreset', 'eqBands', 'notificationsEnabled', 'autoFullScreen', 'rgbCoverBackground',
+          'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 

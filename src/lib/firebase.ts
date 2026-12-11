@@ -176,6 +176,8 @@ export async function ensureUserProfile(user: User, localSettings: UserSettings)
         eqPreset: clampStr(localSettings.eqPreset, 40, 'flat'),
         eqBands: localSettings.eqBands.slice(0, 10).map((n) => Number(n) || 0),
         notificationsEnabled: Boolean(localSettings.notificationsEnabled),
+        autoFullScreen: Boolean(localSettings.autoFullScreen),
+        rgbCoverBackground: Boolean(localSettings.rgbCoverBackground),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -194,6 +196,8 @@ export async function ensureUserProfile(user: User, localSettings: UserSettings)
       eqPreset: data.eqPreset || localSettings.eqPreset,
       eqBands: Array.isArray(data.eqBands) && data.eqBands.length === 10 ? data.eqBands : localSettings.eqBands,
       notificationsEnabled: typeof data.notificationsEnabled === 'boolean' ? data.notificationsEnabled : localSettings.notificationsEnabled,
+      autoFullScreen: typeof data.autoFullScreen === 'boolean' ? data.autoFullScreen : localSettings.autoFullScreen,
+      rgbCoverBackground: typeof data.rgbCoverBackground === 'boolean' ? data.rgbCoverBackground : localSettings.rgbCoverBackground,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -214,6 +218,8 @@ export async function saveCloudSettings(uid: string, settings: UserSettings): Pr
       eqPreset: clampStr(settings.eqPreset, 40, 'flat'),
       eqBands: settings.eqBands.slice(0, 10).map((n) => Number(n) || 0),
       notificationsEnabled: Boolean(settings.notificationsEnabled),
+      autoFullScreen: Boolean(settings.autoFullScreen),
+      rgbCoverBackground: Boolean(settings.rgbCoverBackground),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

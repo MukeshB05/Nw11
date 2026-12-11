@@ -87,16 +87,15 @@ export function SlidingMenu({
           <div className="flex items-center justify-between">
             <button
               onClick={() => handleNav('home')}
-              className="flex items-center gap-3 text-left group focus-visible:outline-none"
+              className="flex items-center text-left group focus-visible:outline-none min-w-0"
+              aria-label="Dreamly5 Home"
             >
               <img
                 src={BRAND_ASSETS.logo}
-                alt="Dreamly5 Logo"
-                className="w-9 h-9 rounded-xl object-cover ring-1 ring-white/15 group-hover:scale-105 transition-transform"
+                alt="Dreamly5 Music"
+                referrerPolicy="no-referrer"
+                className="h-9 sm:h-10 w-auto max-w-[185px] object-contain group-hover:opacity-90 transition-opacity"
               />
-              <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
-                Dreamly5
-              </span>
             </button>
             <button
               onClick={onClose}

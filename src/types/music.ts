@@ -111,6 +111,8 @@ export interface UserSettings {
   eqBands: number[];
   notificationsEnabled: boolean;
   audioOutputDeviceId: string;
+  autoFullScreen: boolean;
+  rgbCoverBackground: boolean;
 }
 
 export interface AppNotification {

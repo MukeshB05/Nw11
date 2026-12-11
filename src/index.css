@@ -71,12 +71,13 @@ input[type="range"].studio-slider {
   appearance: none;
   background: transparent;
   cursor: pointer;
+  height: 24px;
 }
 
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
 }
 
 input[type="range"].studio-slider::-webkit-slider-thumb {
@@ -95,3 +96,62 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
 input[type="range"].studio-slider:hover::-webkit-slider-thumb {
   transform: scale(1.18);
 }
+
+input[type="range"].studio-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent-hex);
+  border: 2px solid #09090b;
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.5);
+}
+
+/* Volume & Seek sliders with custom gradient progress fill and visible draggable thumb */
+input[type="range"].volume-slider,
+input[type="range"].seek-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 9999px;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+input[type="range"].volume-slider::-webkit-slider-thumb,
+input[type="range"].seek-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid var(--accent-hex);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].volume-slider:hover::-webkit-slider-thumb,
+input[type="range"].volume-slider:active::-webkit-slider-thumb,
+input[type="range"].seek-slider:hover::-webkit-slider-thumb,
+input[type="range"].seek-slider:active::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+
+input[type="range"].volume-slider::-moz-range-thumb,
+input[type="range"].seek-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid var(--accent-hex);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+
+

@@ -216,37 +216,120 @@ export async function fetchPlaylistTracks(playlistId: string): Promise<{ info: A
   }
 }
 
+function interleaveLists<T>(lists: T[][], getId: (item: T) => string, limit: number): T[] {
+  const result: T[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(0, ...lists.map((l) => l.length));
+  for (let i = 0; i < maxLen && result.length < limit; i++) {
+    for (const list of lists) {
+      const item = list[i];
+      if (!item) continue;
+      const id = getId(item);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      result.push(item);
+      if (result.length >= limit) break;
+    }
+  }
+  return result;
+}
+
 export async function fetchHomeFeed(languages: RegionalLanguage[]): Promise<{
+  songs: Track[];
   trending: AlbumSummary[];
   playlists: AlbumSummary[];
   albums: AlbumSummary[];
   charts: AlbumSummary[];
 }> {
-  const langParam = languages.length > 0 ? languages.join(',') : 'tamil,hindi,english';
+  const activeLangs: RegionalLanguage[] =
+    languages.length > 0 ? languages : ['tamil', 'malayalam', 'hindi', 'english', 'telugu', 'kannada'];
+  const langSet = new Set(activeLangs.map((l) => l.toLowerCase()));
+
   try {
-    const res = await fetch(`${MUSIC_API_BASE_URL}/home?language=${encodeURIComponent(langParam)}`);
-    if (!res.ok) return { trending: [], playlists: [], albums: [], charts: [] };
-    const json = await res.json();
-    const d = json?.data || {};
+    const [releaseResults, playlistResults, homeRaw] = await Promise.all([
+      Promise.all(activeLangs.map((lang) => fetchNewReleases(lang))),
+      Promise.all(
+        activeLangs.map(async (lang) => {
+          const list = await searchPlaylists(`${lang} hits`, 4);
+          return list.map((p) => ({ ...p, language: p.language || lang }));
+        })
+      ),
+      fetch(`${MUSIC_API_BASE_URL}/home`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    const d = homeRaw?.data || {};
     const mapSummary = (item: any, fallbackType: 'album' | 'playlist' | 'song'): AlbumSummary => ({
       id: String(item.id),
       name: decodeHtml(item.title || item.name),
       subtitle: decodeHtml(item.subtitle || item.more_info?.artistMap?.artists?.map((a: any) => a.name).join(', ') || ''),
-      language: String(item.language || ''),
+      language: String(item.language || '').toLowerCase(),
       year: item.year ? String(item.year) : undefined,
       artwork: pickImage(item.image).large,
-      type: (item.type === 'playlist' || item.type === 'album' || item.type === 'song' ? item.type : fallbackType),
+      type: item.type === 'playlist' || item.type === 'album' || item.type === 'song' ? item.type : fallbackType,
       songCount: Number(item.count || item.more_info?.song_count || 0),
     });
 
+    const globalTrending: AlbumSummary[] = Array.isArray(d.new_trending)
+      ? d.new_trending.map((x: any) => mapSummary(x, 'album')).filter((x: AlbumSummary) => x.language && langSet.has(x.language))
+      : [];
+    const globalPlaylists: AlbumSummary[] = Array.isArray(d.top_playlists)
+      ? d.top_playlists.map((x: any) => mapSummary(x, 'playlist')).filter((x: AlbumSummary) => x.language && langSet.has(x.language))
+      : [];
+    const globalCharts: AlbumSummary[] = Array.isArray(d.charts)
+      ? d.charts.map((x: any) => mapSummary(x, 'playlist'))
+      : [];
+
+    const songs = interleaveLists(
+      releaseResults.map((r) => r.songs),
+      (s) => s.id,
+      12
+    );
+
+    const albums = interleaveLists(
+      releaseResults.map((r) => r.albums),
+      (a) => a.id,
+      15
+    );
+
+    const releaseMixPerLang = releaseResults.map((r) => {
+      const songCards: AlbumSummary[] = r.songs.map((s) => ({
+        id: s.id,
+        name: s.title,
+        subtitle: s.artist,
+        language: s.language,
+        year: s.year,
+        artwork: s.artwork,
+        type: 'song',
+        songCount: 1,
+      }));
+      return [...songCards.slice(0, 3), ...r.albums.slice(0, 3)];
+    });
+
+    const trending = interleaveLists(
+      [...releaseMixPerLang, globalTrending],
+      (item) => item.id,
+      15
+    );
+
+    const playlists = interleaveLists(
+      [...playlistResults, globalPlaylists],
+      (item) => item.id,
+      12
+    );
+
+    const matchedCharts = globalCharts.filter((c) => !c.language || langSet.has(c.language));
+
     return {
-      trending: Array.isArray(d.new_trending) ? d.new_trending.slice(0, 16).map((x: any) => mapSummary(x, 'album')) : [],
-      playlists: Array.isArray(d.top_playlists) ? d.top_playlists.slice(0, 12).map((x: any) => mapSummary(x, 'playlist')) : [],
-      albums: Array.isArray(d.new_albums) ? d.new_albums.slice(0, 14).map((x: any) => mapSummary(x, 'album')) : [],
-      charts: Array.isArray(d.charts) ? d.charts.slice(0, 9).map((x: any) => mapSummary(x, 'playlist')) : [],
+      songs,
+      trending,
+      playlists,
+      albums,
+      charts: matchedCharts.length > 0 ? matchedCharts : globalCharts,
     };
   } catch {
-    return { trending: [], playlists: [], albums: [], charts: [] };
+    return { songs: [], trending: [], playlists: [], albums: [], charts: [] };
   }
 }
 

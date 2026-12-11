@@ -7,15 +7,17 @@ import {
   SkipForward,
   Shuffle,
   Repeat,
-  Volume2,
-  VolumeX,
   Timer,
   Sliders,
   ListMusic,
   AlignLeft,
+  Disc3,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { LyricsData, Track } from '../types/music';
 import { audioEngine, formatTime } from '../lib/audioEngine';
+import { CoverRgbPalette, extractCoverRgbPalette } from '../lib/colorExtractor';
 import { ArtworkImage } from './ArtworkImage';
 import { ActionBar } from './ActionBar';
 
@@ -27,7 +29,6 @@ interface FullPlayerProps {
   isPlaying: boolean;
   currentTime: number;
   duration: number;
-  volume: number;
   shuffle: boolean;
   repeatMode: 'off' | 'all' | 'one';
   crossfadeSeconds: number;
@@ -38,12 +39,13 @@ interface FullPlayerProps {
   isOffline: boolean;
   isDownloading: boolean;
   sleepRemainingSec: number | null;
+  autoFullScreen: boolean;
+  rgbCoverBackground: boolean;
   onSetSleepTimer: (minutes: number | null) => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
   onSeek: (seconds: number) => void;
-  onVolumeChange: (v: number) => void;
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
   onToggleLike: (track: Track) => void;
@@ -54,6 +56,8 @@ interface FullPlayerProps {
   onOpenEqualizer: () => void;
 }
 
+type FullViewMode = 'cover' | 'lyrics' | 'queue';
+
 export function FullPlayer({
   isOpen,
   onClose,
@@ -62,7 +66,6 @@ export function FullPlayer({
   isPlaying,
   currentTime,
   duration,
-  volume,
   shuffle,
   repeatMode,
   crossfadeSeconds,
@@ -73,12 +76,13 @@ export function FullPlayer({
   isOffline,
   isDownloading,
   sleepRemainingSec,
+  autoFullScreen,
+  rgbCoverBackground,
   onSetSleepTimer,
   onTogglePlay,
   onPrev,
   onNext,
   onSeek,
-  onVolumeChange,
   onToggleShuffle,
   onCycleRepeat,
   onToggleLike,
@@ -88,16 +92,87 @@ export function FullPlayer({
   onPlayQueueTrack,
   onOpenEqualizer,
 }: FullPlayerProps) {
-  const [rightTab, setRightTab] = useState<'lyrics' | 'queue'>('lyrics');
+  const [viewMode, setViewMode] = useState<FullViewMode>('cover');
   const [autoScroll, setAutoScroll] = useState(true);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [coverRgb, setCoverRgb] = useState<CoverRgbPalette>({
+    primary: [24, 92, 74],
+    secondary: [28, 36, 62],
+    glow: [16, 185, 129],
+  });
+
+  const lyricsScrollRef = useRef<HTMLDivElement | null>(null);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
+  const activePlainRef = useRef<HTMLParagraphElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // Extract dynamic RGB colors from current track cover artwork when enabled
+  useEffect(() => {
+    if (!rgbCoverBackground) return;
+    let active = true;
+    const artUrl = track?.artwork || track?.artworkSmall;
+    extractCoverRgbPalette(artUrl).then((palette) => {
+      if (active) setCoverRgb(palette);
+    });
+    return () => {
+      active = false;
+    };
+  }, [track?.artwork, track?.artworkSmall, rgbCoverBackground]);
+
+  // Sync native browser fullscreen state
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsNativeFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Close on Escape (when not in native fullscreen) or dismiss sleep menu
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showSleepMenu) {
+          setShowSleepMenu(false);
+        } else if (!document.fullscreenElement) {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, showSleepMenu, onClose]);
+
+  // Automatically enter native browser fullscreen if enabled when FullPlayer opens
+  useEffect(() => {
+    if (isOpen && autoFullScreen && !document.fullscreenElement) {
+      containerRef.current?.requestFullscreen?.().catch(() => {});
+    }
+    if (!isOpen && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, [isOpen, autoFullScreen]);
+
+  const toggleNativeFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        const target = containerRef.current || document.documentElement;
+        await target.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Fallback gracefully if restricted inside embedded frame
+    }
+  };
 
   // Active synced lyric index
-  const activeLyricIdx = (() => {
+  const activeSyncedIdx = (() => {
     if (lyrics.synced.length === 0) return -1;
-    let idx = -1;
+    let idx = 0;
     for (let i = 0; i < lyrics.synced.length; i++) {
       if (currentTime >= lyrics.synced[i].time - 0.15) idx = i;
       else break;
@@ -105,20 +180,46 @@ export function FullPlayer({
     return idx;
   })();
 
-  // Automatic scrolling synced lyrics
-  useEffect(() => {
-    if (!isOpen || !autoScroll || rightTab !== 'lyrics') return;
-    if (activeLyricRef.current) {
-      activeLyricRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
-    }
-  }, [activeLyricIdx, isOpen, autoScroll, rightTab]);
+  // Estimated active line index for plain (unsynced) lyrics so auto-scroll works on all songs
+  const activePlainIdx = (() => {
+    if (lyrics.synced.length > 0 || lyrics.plain.length === 0 || duration <= 0) return -1;
+    const ratio = Math.max(0, Math.min(0.999, currentTime / duration));
+    return Math.floor(ratio * lyrics.plain.length);
+  })();
 
-  // Live Audio Spectrum Visualizer
+  // Reset lyrics scroll to top on track change
   useEffect(() => {
-    if (!isOpen) return;
+    if (lyricsScrollRef.current) {
+      lyricsScrollRef.current.scrollTo({ top: 0 });
+    }
+  }, [track?.id]);
+
+  // Automatic scrolling strictly inside lyrics container (never jumps outer page)
+  useEffect(() => {
+    if (!isOpen || !autoScroll || viewMode !== 'lyrics') return;
+    const container = lyricsScrollRef.current;
+    const targetEl =
+      lyrics.synced.length > 0 ? activeLyricRef.current : activePlainRef.current;
+
+    if (!container || !targetEl) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = targetEl.getBoundingClientRect();
+    const offsetInside = targetRect.top - containerRect.top + container.scrollTop;
+    const centerTop = Math.max(
+      0,
+      offsetInside - container.clientHeight / 2 + targetEl.clientHeight / 2
+    );
+
+    container.scrollTo({
+      top: centerTop,
+      behavior: 'smooth',
+    });
+  }, [activeSyncedIdx, activePlainIdx, isOpen, autoScroll, viewMode, lyrics.synced.length, lyrics.plain.length]);
+
+  // Live Audio Spectrum Visualizer (active in Cover mode)
+  useEffect(() => {
+    if (!isOpen || viewMode !== 'cover') return;
     let rafId = 0;
     const freqData = new Uint8Array(new ArrayBuffer(64));
 
@@ -134,17 +235,19 @@ export function FullPlayer({
           const hasData = isPlaying && audioEngine.getFrequencyData(freqData);
           const barCount = 32;
           const barWidth = Math.max(3, Math.floor((w - (barCount - 1) * 4) / barCount));
-          const accent = getComputedStyle(document.documentElement)
-            .getPropertyValue('--accent-hex')
-            .trim() || '#10b981';
+          const accentColor =
+            getComputedStyle(document.documentElement).getPropertyValue('--accent-hex').trim() || '#10b981';
+          const spectrumColor = rgbCoverBackground
+            ? `rgb(${coverRgb.glow[0]}, ${coverRgb.glow[1]}, ${coverRgb.glow[2]})`
+            : accentColor;
 
           for (let i = 0; i < barCount; i++) {
             const val = hasData ? freqData[i] / 255 : isPlaying ? 0.15 : 0.06;
             const barH = Math.max(3, val * h);
             const x = i * (barWidth + 4);
             const y = h - barH;
-            ctx.fillStyle = accent;
-            ctx.globalAlpha = 0.35 + val * 0.65;
+            ctx.fillStyle = spectrumColor;
+            ctx.globalAlpha = 0.4 + val * 0.6;
             ctx.beginPath();
             ctx.roundRect(x, y, barWidth, barH, 2);
             ctx.fill();
@@ -157,81 +260,162 @@ export function FullPlayer({
 
     rafId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafId);
-  }, [isOpen, isPlaying]);
+  }, [isOpen, isPlaying, viewMode, coverRgb, rgbCoverBackground]);
 
   if (!isOpen || !track) return null;
 
+  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const hasAnyLyrics = lyrics.synced.length > 0 || lyrics.plain.length > 0;
+  const primaryRgbStr = `${coverRgb.primary[0]}, ${coverRgb.primary[1]}, ${coverRgb.primary[2]}`;
+  const secondaryRgbStr = `${coverRgb.secondary[0]}, ${coverRgb.secondary[1]}, ${coverRgb.secondary[2]}`;
+  const glowRgbStr = `${coverRgb.glow[0]}, ${coverRgb.glow[1]}, ${coverRgb.glow[2]}`;
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#09090b] flex flex-col overflow-hidden"
+      ref={containerRef}
+      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-[#09090b] flex flex-col overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
       role="dialog"
       aria-modal="true"
       aria-label="Full screen music player"
     >
-      {/* Dynamic Album Art Ambient Backdrop */}
+      {/* Dynamic Album Art Ambient Image Layer */}
       {track.artwork && (
         <div
-          className="absolute inset-0 opacity-30 blur-3xl scale-125 pointer-events-none transition-all duration-700"
+          className={`absolute inset-0 blur-3xl scale-125 pointer-events-none transition-all duration-700 ${
+            rgbCoverBackground ? 'opacity-25' : 'opacity-10'
+          }`}
           style={{
-            backgroundImage: `url(${track.artwork})`,
+            backgroundImage: `url("${track.artwork}")`,
             backgroundSize: 'cover',
             backgroundPosition: 'center',
           }}
         />
       )}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-[#09090b]/85 to-[#09090b] pointer-events-none" />
+      {/* Dynamic Extracted Cover RGB Ambient Gradient (when enabled) */}
+      <div
+        className="absolute inset-0 pointer-events-none transition-all duration-700"
+        style={
+          rgbCoverBackground
+            ? {
+                background: `
+                  radial-gradient(circle at 22% 18%, rgba(${primaryRgbStr}, 0.68) 0%, transparent 56%),
+                  radial-gradient(circle at 80% 78%, rgba(${secondaryRgbStr}, 0.56) 0%, transparent 58%),
+                  linear-gradient(160deg, rgba(${primaryRgbStr}, 0.38) 0%, rgba(9, 9, 11, 0.84) 56%, rgba(${secondaryRgbStr}, 0.34) 100%)
+                `,
+              }
+            : {
+                background: 'linear-gradient(180deg, rgba(24, 24, 27, 0.55) 0%, rgba(9, 9, 11, 0.94) 70%)',
+              }
+        }
+      />
+      <div className="absolute inset-0 bg-black/25 pointer-events-none" />
 
-      {/* Top Header */}
-      <header className="relative z-10 flex items-center justify-between px-5 sm:px-8 py-4 border-b border-white/[0.07]">
+      {/* Top Header with Center Cover / Lyrics Switcher */}
+      <header className="relative z-20 flex items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 border-b border-white/[0.07] shrink-0">
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex items-center gap-2 text-sm font-medium text-zinc-300 hover:text-white min-h-[40px]"
+          className="inline-flex items-center gap-1 text-xs sm:text-sm font-medium text-zinc-300 hover:text-white min-h-[38px] shrink-0"
         >
-          <ChevronDown size={20} />
+          <ChevronDown size={19} />
           <span>Minimize</span>
         </button>
 
-        <div className="text-center hidden sm:block">
-          <p className="text-xs font-mono-tabular text-zinc-400">
-            {qualityLabel}
-            {crossfadeSeconds > 0 && ` · Crossfade ${crossfadeSeconds}s`}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 relative">
+        {/* Center View Switcher: Cover | Lyrics | Queue (Tablet & Desktop inline, mobile below header) */}
+        <div
+          className="hidden sm:flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]"
+          role="tablist"
+          aria-label="Player view mode"
+        >
           <button
             type="button"
-            onClick={() => setShowSleepMenu((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-              sleepRemainingSec
-                ? 'border-[var(--accent-hex)] text-[var(--accent-hex)] bg-white/[0.06]'
-                : 'border-white/[0.1] text-zinc-300 hover:text-white bg-white/[0.04]'
+            role="tab"
+            aria-selected={viewMode === 'cover'}
+            onClick={() => setViewMode('cover')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              viewMode === 'cover'
+                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                : 'text-zinc-300 hover:text-white'
             }`}
           >
-            <Timer size={14} />
-            <span className="font-mono-tabular">
-              {sleepRemainingSec ? formatTime(sleepRemainingSec) : 'Sleep Timer'}
-            </span>
+            <Disc3 size={14} />
+            <span>Cover</span>
           </button>
 
-          {showSleepMenu && (
-            <div className="absolute right-0 top-11 w-44 glass-elevated rounded-xl p-1.5 shadow-2xl z-30">
-              {[null, 15, 30, 45, 60].map((mins) => (
-                <button
-                  key={String(mins)}
-                  type="button"
-                  onClick={() => {
-                    onSetSleepTimer(mins);
-                    setShowSleepMenu(false);
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-white/[0.08] transition-colors"
-                >
-                  {mins === null ? 'Turn Off Timer' : `${mins} Minutes`}
-                </button>
-              ))}
-            </div>
-          )}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'lyrics'}
+            onClick={() => setViewMode('lyrics')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              viewMode === 'lyrics'
+                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                : 'text-zinc-300 hover:text-white'
+            }`}
+          >
+            <AlignLeft size={14} />
+            <span>Lyrics</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'queue'}
+            onClick={() => setViewMode('queue')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              viewMode === 'queue'
+                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                : 'text-zinc-300 hover:text-white'
+            }`}
+          >
+            <ListMusic size={14} />
+            <span>Up Next ({queue.length})</span>
+          </button>
+        </div>
+
+        {/* Right Header Utilities */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowSleepMenu((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                sleepRemainingSec
+                  ? 'border-[var(--accent-hex)] text-[var(--accent-hex)] bg-white/[0.06]'
+                  : 'border-white/[0.1] text-zinc-300 hover:text-white bg-white/[0.04]'
+              }`}
+            >
+              <Timer size={14} />
+              <span className="font-mono-tabular">
+                {sleepRemainingSec ? formatTime(sleepRemainingSec) : 'Sleep'}
+              </span>
+            </button>
+
+            {showSleepMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setShowSleepMenu(false)}
+                  aria-hidden="true"
+                />
+                <div className="absolute right-0 top-10 w-44 glass-elevated rounded-xl p-1.5 shadow-2xl z-30 border border-white/[0.1]">
+                  {[null, 15, 30, 45, 60].map((mins) => (
+                    <button
+                      key={String(mins)}
+                      type="button"
+                      onClick={() => {
+                        onSetSleepTimer(mins);
+                        setShowSleepMenu(false);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-white/[0.08] transition-colors"
+                    >
+                      {mins === null ? 'Turn Off Timer' : `${mins} Minutes`}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
 
           <button
             type="button"
@@ -239,40 +423,117 @@ export function FullPlayer({
               onClose();
               onOpenEqualizer();
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-white/[0.1] text-zinc-300 hover:text-white bg-white/[0.04] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium border border-white/[0.1] text-zinc-300 hover:text-white bg-white/[0.04] whitespace-nowrap"
+            title="Equalizer"
           >
             <Sliders size={14} />
-            <span className="hidden sm:inline">Equalizer</span>
+            <span className="hidden lg:inline">Equalizer</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleNativeFullscreen}
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium border border-white/[0.1] text-zinc-300 hover:text-white bg-white/[0.04] whitespace-nowrap"
+            title={isNativeFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+            aria-label={isNativeFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+          >
+            {isNativeFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
         </div>
       </header>
 
-      {/* Main Split Body: Left Deck & Controls, Right Synced Lyrics / Queue */}
-      <div className="relative z-10 flex-1 overflow-y-auto px-5 sm:px-8 py-6">
-        <div className="max-w-6xl mx-auto h-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Left Player Column */}
-          <div className="lg:col-span-5 flex flex-col items-center lg:items-stretch space-y-5">
-            <div className="w-full max-w-[360px] mx-auto aspect-square rounded-2xl overflow-hidden shadow-2xl ring-1 ring-white/15">
-              <ArtworkImage src={track.artwork} alt={track.title} className="w-full h-full" iconSize={64} />
+      {/* Mobile View Switcher Bar: Cover | Lyrics | Up Next */}
+      <div className="sm:hidden relative z-10 px-4 pt-2.5 pb-1 flex justify-center shrink-0">
+        <div
+          className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]"
+          role="tablist"
+          aria-label="Player view mode"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'cover'}
+            onClick={() => setViewMode('cover')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              viewMode === 'cover'
+                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                : 'text-zinc-300 hover:text-white'
+            }`}
+          >
+            <Disc3 size={13} />
+            <span>Cover</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'lyrics'}
+            onClick={() => setViewMode('lyrics')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              viewMode === 'lyrics'
+                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                : 'text-zinc-300 hover:text-white'
+            }`}
+          >
+            <AlignLeft size={13} />
+            <span>Lyrics</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'queue'}
+            onClick={() => setViewMode('queue')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              viewMode === 'queue'
+                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                : 'text-zinc-300 hover:text-white'
+            }`}
+          >
+            <ListMusic size={13} />
+            <span>Queue ({queue.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Stage */}
+      {viewMode === 'cover' ? (
+        /* COVER MODE — Centered Artwork & Controls without center volume clutter */
+        <div className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-2.5 sm:py-4 flex flex-col items-center justify-center">
+          <div className="w-full max-w-xl mx-auto flex flex-col items-center space-y-3 sm:space-y-3.5">
+            <div
+              className="w-[min(82vw,44dvh)] h-[min(82vw,44dvh)] sm:w-[min(390px,48dvh)] sm:h-[min(390px,48dvh)] md:w-[min(430px,50dvh)] md:h-[min(430px,50dvh)] lg:w-[min(460px,52dvh)] lg:h-[min(460px,52dvh)] xl:w-[min(500px,54dvh)] xl:h-[min(500px,54dvh)] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden ring-1 ring-white/20 shrink-0 transition-shadow duration-700"
+              style={{
+                boxShadow: rgbCoverBackground
+                  ? `0 28px 72px -12px rgba(${glowRgbStr}, 0.52), 0 14px 32px -8px rgba(0, 0, 0, 0.72)`
+                  : '0 24px 56px -12px rgba(0, 0, 0, 0.85)',
+              }}
+            >
+              <ArtworkImage src={track.artwork} alt={track.title} className="w-full h-full" iconSize={84} />
             </div>
 
             {/* Live Frequency Spectrum */}
-            <div className="w-full max-w-[360px] mx-auto">
-              <canvas ref={canvasRef} width={360} height={34} className="w-full h-8" />
+            <div className="w-full max-w-[380px] mx-auto">
+              <canvas ref={canvasRef} width={380} height={26} className="w-full h-5 sm:h-6" />
             </div>
 
-            <div className="w-full max-w-[360px] mx-auto space-y-1 text-center lg:text-left">
-              <h2 className="font-display text-2xl font-bold text-white truncate">{track.title}</h2>
+            {/* Centered Track Details */}
+            <div className="w-full space-y-0.5 text-center px-2">
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-white truncate">
+                {track.title}
+              </h2>
               <p className="text-sm text-zinc-300 truncate">{track.artist}</p>
               <p className="text-xs text-zinc-500 truncate">
                 {track.album || 'Single'}
                 {track.language && ` · ${track.language.charAt(0).toUpperCase() + track.language.slice(1)}`}
                 {track.year && ` · ${track.year}`}
+                {` · ${qualityLabel}`}
+                {crossfadeSeconds > 0 && ` · Crossfade ${crossfadeSeconds}s`}
               </p>
             </div>
 
             {/* Strictly One-Line Action Bar: Like | Playlist | Download | Share */}
-            <div className="w-full max-w-[360px] mx-auto flex justify-center lg:justify-start">
+            <div className="w-full flex justify-center">
               <ActionBar
                 track={track}
                 isLiked={isLiked}
@@ -286,15 +547,18 @@ export function FullPlayer({
             </div>
 
             {/* Seekbar */}
-            <div className="w-full max-w-[360px] mx-auto space-y-1.5">
+            <div className="w-full max-w-[380px] mx-auto space-y-1.5 pt-1">
               <input
                 type="range"
                 min={0}
                 max={duration > 0 ? duration : 100}
                 step={0.5}
                 value={Math.min(currentTime, duration || 100)}
-                onChange={(e) => onSeek(Number(e.target.value))}
-                className="w-full studio-slider"
+                onChange={(e) => onSeek(parseFloat(e.target.value))}
+                style={{
+                  background: `linear-gradient(to right, var(--accent-hex) ${progressPct}%, rgba(255,255,255,0.2) ${progressPct}%)`,
+                }}
+                className="w-full seek-slider"
                 aria-label="Seek track position"
               />
               <div className="flex justify-between text-xs font-mono-tabular text-zinc-400">
@@ -303,8 +567,8 @@ export function FullPlayer({
               </div>
             </div>
 
-            {/* Transport Controls */}
-            <div className="w-full max-w-[360px] mx-auto flex items-center justify-between">
+            {/* Centered Transport Controls (No Center Volume Button) */}
+            <div className="w-full max-w-[340px] mx-auto flex items-center justify-between pt-1">
               <button
                 type="button"
                 onClick={onToggleShuffle}
@@ -313,7 +577,7 @@ export function FullPlayer({
                 }`}
                 aria-label="Toggle shuffle"
               >
-                <Shuffle size={18} />
+                <Shuffle size={19} />
               </button>
 
               <button
@@ -322,16 +586,16 @@ export function FullPlayer({
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
                 aria-label="Previous track"
               >
-                <SkipBack size={24} />
+                <SkipBack size={23} />
               </button>
 
               <button
                 type="button"
                 onClick={onTogglePlay}
-                className="w-14 h-14 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-xl"
+                className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-xl"
                 aria-label={isPlaying ? 'Pause' : 'Play'}
               >
-                {isPlaying ? <Pause size={24} className="fill-current" /> : <Play size={24} className="fill-current ml-1" />}
+                {isPlaying ? <Pause size={23} className="fill-current" /> : <Play size={23} className="fill-current ml-1" />}
               </button>
 
               <button
@@ -340,7 +604,7 @@ export function FullPlayer({
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
                 aria-label="Next track"
               >
-                <SkipForward size={24} />
+                <SkipForward size={23} />
               </button>
 
               <button
@@ -351,77 +615,56 @@ export function FullPlayer({
                 }`}
                 aria-label={`Repeat mode: ${repeatMode}`}
               >
-                <Repeat size={18} />
+                <Repeat size={19} />
                 {repeatMode === 'one' && (
                   <span className="absolute text-[9px] font-bold bottom-2 right-2">1</span>
                 )}
               </button>
             </div>
-
-            {/* Volume Control */}
-            <div className="w-full max-w-[360px] mx-auto flex items-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => onVolumeChange(volume > 0 ? 0 : 0.85)}
-                className="text-zinc-400 hover:text-white"
-                aria-label={volume === 0 ? 'Unmute' : 'Mute'}
-              >
-                {volume === 0 ? <VolumeX size={17} /> : <Volume2 size={17} />}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={volume}
-                onChange={(e) => onVolumeChange(Number(e.target.value))}
-                className="flex-1 studio-slider"
-                aria-label="Volume"
-              />
-              <span className="text-xs font-mono-tabular text-zinc-500 w-9 text-right">
-                {Math.round(volume * 100)}%
-              </span>
-            </div>
           </div>
-
-          {/* Right Lyrics & Queue Column */}
-          <div className="lg:col-span-7 flex flex-col h-[520px] lg:h-[620px] glass-panel rounded-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.08]">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRightTab('lyrics')}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    rightTab === 'lyrics'
-                      ? 'bg-white/[0.12] text-white'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <AlignLeft size={14} />
-                  <span>Lyrics</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRightTab('queue')}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    rightTab === 'queue'
-                      ? 'bg-white/[0.12] text-white'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  <ListMusic size={14} />
-                  <span>Up Next ({queue.length})</span>
-                </button>
+        </div>
+      ) : (
+        /* LYRICS OR UP NEXT MODE — Centered Lyrics / Queue + Compact Bottom Playback Bar */
+        <div className="relative z-10 flex-1 flex flex-col min-h-0 px-4 sm:px-6 lg:px-8 pt-3 pb-4 max-w-4xl w-full mx-auto gap-3">
+          {/* Main Centered Panel */}
+          <div className="flex-1 min-h-0 glass-panel rounded-2xl flex flex-col overflow-hidden">
+            {/* Compact Track Strip + Auto-Scroll Control */}
+            <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-white/[0.08] shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <ArtworkImage
+                  src={track.artworkSmall || track.artwork}
+                  alt={track.title}
+                  className="w-10 h-10 rounded-lg ring-1 ring-white/15 shrink-0"
+                  iconSize={16}
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{track.title}</p>
+                  <p className="text-xs text-zinc-400 truncate">
+                    {track.artist}
+                    {viewMode === 'lyrics' && (
+                      <>
+                        <span className="mx-1.5 text-zinc-600" aria-hidden="true">·</span>
+                        <span className="text-zinc-400">
+                          {lyrics.synced.length > 0
+                            ? 'Time-Synced'
+                            : lyrics.plain.length > 0
+                            ? 'Lyrics'
+                            : 'No Lyrics'}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
               </div>
 
-              {rightTab === 'lyrics' && lyrics.synced.length > 0 && (
+              {viewMode === 'lyrics' && hasAnyLyrics && (
                 <button
                   type="button"
                   onClick={() => setAutoScroll((s) => !s)}
-                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                     autoScroll
-                      ? 'text-[var(--accent-hex)] bg-white/[0.08]'
-                      : 'text-zinc-400 hover:text-white'
+                      ? 'border-[var(--accent-hex)]/50 text-[var(--accent-hex)] bg-white/[0.08]'
+                      : 'border-white/[0.08] text-zinc-400 hover:text-white bg-white/[0.03]'
                   }`}
                 >
                   Auto-Scroll: {autoScroll ? 'On' : 'Off'}
@@ -429,29 +672,32 @@ export function FullPlayer({
               )}
             </div>
 
-            {rightTab === 'lyrics' ? (
-              <div className="flex-1 overflow-y-auto px-6 py-8 space-y-4">
+            {viewMode === 'lyrics' ? (
+              <div
+                ref={lyricsScrollRef}
+                className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 scroll-smooth"
+              >
                 {lyricsLoading ? (
                   <div className="h-full flex items-center justify-center text-sm text-zinc-400">
                     Loading synchronized lyrics...
                   </div>
                 ) : lyrics.synced.length > 0 ? (
-                  <div className="space-y-4 py-12">
+                  <div className="space-y-5 py-[24vh] max-w-2xl mx-auto text-center">
                     {lyrics.synced.map((line, i) => {
-                      const isCurrent = i === activeLyricIdx;
-                      const isPast = i < activeLyricIdx;
+                      const isCurrent = i === activeSyncedIdx;
+                      const isPast = i < activeSyncedIdx;
                       return (
                         <button
                           key={`${line.time}-${i}`}
                           ref={isCurrent ? activeLyricRef : null}
                           type="button"
                           onClick={() => onSeek(line.time)}
-                          className={`block w-full text-left transition-all duration-300 font-display leading-snug ${
+                          className={`block w-full text-center transition-all duration-300 font-display leading-snug px-2 ${
                             isCurrent
-                              ? 'text-2xl sm:text-3xl font-bold text-white scale-[1.01]'
+                              ? 'text-xl sm:text-2xl lg:text-3xl font-bold text-white scale-[1.03]'
                               : isPast
-                              ? 'text-lg sm:text-xl text-zinc-500 hover:text-zinc-300'
-                              : 'text-lg sm:text-xl text-zinc-400/80 hover:text-zinc-200'
+                              ? 'text-base sm:text-lg lg:text-xl text-zinc-500 hover:text-zinc-300'
+                              : 'text-base sm:text-lg lg:text-xl text-zinc-400/80 hover:text-zinc-200'
                           }`}
                         >
                           {line.text}
@@ -460,29 +706,50 @@ export function FullPlayer({
                     })}
                   </div>
                 ) : lyrics.plain.length > 0 ? (
-                  <div className="space-y-3">
-                    <p className="text-xs text-zinc-500 mb-4">
-                      Plain lyrics ({lyrics.source === 'saavn' ? 'Catalog' : 'LRCLIB'})
+                  <div className="space-y-4 py-[18vh] max-w-2xl mx-auto text-center">
+                    <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-zinc-500 pb-2">
+                      {lyrics.source === 'saavn' ? 'Catalog Lyrics' : 'LRCLIB Lyrics'} · Progress Auto-Scroll
                     </p>
-                    {lyrics.plain.map((line, idx) => (
-                      <p key={idx} className="text-base sm:text-lg text-zinc-200 leading-relaxed">
-                        {line}
-                      </p>
-                    ))}
+                    {lyrics.plain.map((line, idx) => {
+                      const isCurrent = idx === activePlainIdx;
+                      const isPast = activePlainIdx >= 0 && idx < activePlainIdx;
+                      return (
+                        <p
+                          key={idx}
+                          ref={isCurrent ? activePlainRef : null}
+                          className={`font-display leading-relaxed transition-colors duration-300 ${
+                            isCurrent
+                              ? 'text-lg sm:text-xl lg:text-2xl font-bold text-white'
+                              : isPast
+                              ? 'text-sm sm:text-base lg:text-lg text-zinc-500'
+                              : 'text-sm sm:text-base lg:text-lg text-zinc-300/85'
+                          }`}
+                        >
+                          {line}
+                        </p>
+                      );
+                    })}
                   </div>
                 ) : (
-                  <div className="h-full flex flex-col items-center justify-center text-center space-y-2 text-zinc-400">
+                  <div className="h-full flex flex-col items-center justify-center text-center space-y-3 text-zinc-400 px-4">
                     <p className="text-base font-medium text-zinc-200">
                       {lyrics.instrumental ? 'Instrumental Track' : 'Lyrics unavailable for this track'}
                     </p>
                     <p className="text-xs text-zinc-500 max-w-sm">
-                      Enjoy uninterrupted high-fidelity playback with your studio equalizer settings.
+                      Switch to Cover view anytime or enjoy uninterrupted playback with your studio equalizer.
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('cover')}
+                      className="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-white transition-colors"
+                    >
+                      Show Album Cover
+                    </button>
                   </div>
                 )}
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto p-3 space-y-1">
+              <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-1">
                 {queue.map((qTrack, idx) => {
                   const current = qTrack.id === track.id;
                   return (
@@ -519,8 +786,103 @@ export function FullPlayer({
               </div>
             )}
           </div>
+
+          {/* Compact Centered Playback Bar for Lyrics & Queue Views */}
+          <div className="glass-panel rounded-2xl px-4 py-3 space-y-2.5 shrink-0">
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-mono-tabular text-zinc-400 w-10 text-right shrink-0">
+                {formatTime(currentTime)}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={duration > 0 ? duration : 100}
+                step={0.5}
+                value={Math.min(currentTime, duration || 100)}
+                onChange={(e) => onSeek(parseFloat(e.target.value))}
+                style={{
+                  background: `linear-gradient(to right, var(--accent-hex) ${progressPct}%, rgba(255,255,255,0.2) ${progressPct}%)`,
+                }}
+                className="flex-1 seek-slider"
+                aria-label="Seek track position"
+              />
+              <span className="text-[11px] font-mono-tabular text-zinc-400 w-10 shrink-0">
+                {formatTime(duration)}
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
+              <div className="flex justify-center sm:justify-start">
+                <ActionBar
+                  track={track}
+                  isLiked={isLiked}
+                  isOffline={isOffline}
+                  isDownloading={isDownloading}
+                  onToggleLike={onToggleLike}
+                  onAddToPlaylist={onAddToPlaylist}
+                  onDownload={onDownload}
+                  onShare={onShare}
+                  compact
+                />
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onToggleShuffle}
+                  className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl transition-colors ${
+                    shuffle ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
+                  }`}
+                  aria-label="Toggle shuffle"
+                >
+                  <Shuffle size={17} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onPrev}
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                  aria-label="Previous track"
+                >
+                  <SkipBack size={20} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onTogglePlay}
+                  className="w-11 h-11 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-lg"
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                >
+                  {isPlaying ? <Pause size={20} className="fill-current" /> : <Play size={20} className="fill-current ml-0.5" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onNext}
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                  aria-label="Next track"
+                >
+                  <SkipForward size={20} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onCycleRepeat}
+                  className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl transition-colors relative ${
+                    repeatMode !== 'off' ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
+                  }`}
+                  aria-label={`Repeat mode: ${repeatMode}`}
+                >
+                  <Repeat size={17} />
+                  {repeatMode === 'one' && (
+                    <span className="absolute text-[9px] font-bold bottom-1.5 right-1.5">1</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

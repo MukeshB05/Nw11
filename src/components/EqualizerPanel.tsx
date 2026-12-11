@@ -148,15 +148,15 @@ export function EqualizerPanel({
         </div>
 
         {/* 10 Frequency Sliders */}
-        <div className="grid grid-cols-5 sm:grid-cols-10 gap-3 sm:gap-4 pt-2">
+        <div className="grid grid-cols-5 md:grid-cols-10 gap-x-2 gap-y-4 sm:gap-3 pt-2">
           {EQ_LABELS.map((label, idx) => {
             const val = eqBands[idx] ?? 0;
             return (
-              <div key={label} className="flex flex-col items-center space-y-3">
-                <span className="text-xs font-mono-tabular text-zinc-300">
+              <div key={label} className="flex flex-col items-center space-y-2.5">
+                <span className="text-[11px] sm:text-xs font-mono-tabular text-zinc-300">
                   {val > 0 ? `+${val}` : val}dB
                 </span>
-                <div className="h-40 flex items-center justify-center">
+                <div className="h-32 sm:h-40 flex items-center justify-center">
                   <input
                     type="range"
                     min={-12}
@@ -164,11 +164,11 @@ export function EqualizerPanel({
                     step={1}
                     value={val}
                     onChange={(e) => onChangeBand(idx, Number(e.target.value))}
-                    className="studio-slider w-36 -rotate-90"
+                    className="studio-slider w-28 sm:w-36 -rotate-90"
                     aria-label={`${label} Hz gain`}
                   />
                 </div>
-                <span className="text-[11px] font-mono-tabular text-zinc-500">{label}</span>
+                <span className="text-[10px] sm:text-[11px] font-mono-tabular text-zinc-500">{label}</span>
               </div>
             );
           })}

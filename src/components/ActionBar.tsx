@@ -25,12 +25,12 @@ export function ActionBar({
   compact = false,
 }: ActionBarProps) {
   const btnBase = compact
-    ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0'
-    : 'inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08]';
+    ? 'inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0'
+    : 'inline-flex items-center gap-1 sm:gap-2 px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08]';
 
   return (
     <div
-      className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar"
+      className="flex items-center gap-1 sm:gap-1.5 flex-nowrap overflow-x-auto max-w-full"
       role="group"
       aria-label="Track actions"
     >

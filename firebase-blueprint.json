@@ -18,6 +18,8 @@
         "eqPreset": { "type": "string", "maxLength": 40 },
         "eqBands": { "type": "array" },
         "notificationsEnabled": { "type": "boolean" },
+        "autoFullScreen": { "type": "boolean" },
+        "rgbCoverBackground": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

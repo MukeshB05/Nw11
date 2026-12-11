@@ -13,6 +13,8 @@ import {
   Disc3,
   ChevronRight,
   Search,
+  Globe,
+  Check,
 } from 'lucide-react';
 import {
   AlbumSummary,
@@ -114,9 +116,10 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState('Local mode');
-  const [settings, setSettings] = useState<UserSettings>(() =>
-    readLocalJson(STORAGE_KEYS.settings, DEFAULT_SETTINGS)
-  );
+  const [settings, setSettings] = useState<UserSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...readLocalJson<Partial<UserSettings>>(STORAGE_KEYS.settings, DEFAULT_SETTINGS),
+  }));
 
   // User Library State
   const [favorites, setFavorites] = useState<Track[]>(() =>
@@ -144,11 +147,12 @@ export default function App() {
   const [searching, setSearching] = useState(false);
 
   const [homeData, setHomeData] = useState<{
+    songs: Track[];
     trending: AlbumSummary[];
     playlists: AlbumSummary[];
     albums: AlbumSummary[];
     charts: AlbumSummary[];
-  }>({ trending: [], playlists: [], albums: [], charts: [] });
+  }>({ songs: [], trending: [], playlists: [], albums: [], charts: [] });
   const [homeLoading, setHomeLoading] = useState(true);
   const [recommendations, setRecommendations] = useState<Track[]>([]);
 
@@ -175,9 +179,17 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(0.85);
+  const [volume, setVolume] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('dreamly5_volume_v2'));
+    return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 1;
+  });
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('off');
+
+  useEffect(() => {
+    audioEngine.setVolume(volume);
+    localStorage.setItem('dreamly5_volume_v2', String(volume));
+  }, [volume]);
 
   // Lyrics State
   const [lyrics, setLyrics] = useState<LyricsData>({ synced: [], plain: [], source: 'none' });
@@ -362,6 +374,7 @@ export default function App() {
   // Play track core function
   const playTrack = useCallback(
     async (rawTrack: Track, nextQueue?: Track[], withCrossfade = false) => {
+      audioEngine.unlock();
       if (nextQueue && nextQueue.length > 0) {
         setQueue(nextQueue);
       } else if (queueRef.current.length === 0) {
@@ -384,6 +397,9 @@ export default function App() {
       setCurrentTrack(playableTrack);
       setCurrentTime(0);
       setDuration(playableTrack.duration || 0);
+      if (settingsRef.current.autoFullScreen) {
+        setFullPlayerOpen(true);
+      }
 
       try {
         await audioEngine.playUrl(streamUrl, withCrossfade);
@@ -536,6 +552,7 @@ export default function App() {
     async (rawTrack: Track) => {
       if (downloadingIds.has(rawTrack.id)) return;
       setDownloadingIds((prev) => new Set(prev).add(rawTrack.id));
+      showToast(`Preparing "${rawTrack.title}.mp3" with cover art...`);
       try {
         const track = await ensureTrackStreamable(rawTrack);
         const alreadyOffline = offlineIds.has(track.id);
@@ -543,8 +560,8 @@ export default function App() {
         await refreshOfflineTracks();
         showToast(
           alreadyOffline
-            ? `Saved audio file for "${track.title}"`
-            : `"${track.title}" downloaded for offline listening`
+            ? `Saved "${track.title}.mp3" with cover art`
+            : `"${track.title}.mp3" saved with cover art & offline cache`
         );
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Download failed');
@@ -712,24 +729,37 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMenuOpen(true)}
-                className="lg:hidden min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]"
+                className="lg:hidden min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1] shrink-0"
                 aria-label="Open navigation menu"
               >
                 <Menu size={20} />
               </button>
-              <span className="font-display text-base font-semibold text-white truncate capitalize">
+              <button
+                type="button"
+                onClick={() => setActiveSection('home')}
+                className="lg:hidden shrink-0 flex items-center"
+                aria-label="Dreamly5 Home"
+              >
+                <img
+                  src={BRAND_ASSETS.logo}
+                  alt="Dreamly5 Music"
+                  referrerPolicy="no-referrer"
+                  className="h-7 sm:h-8 w-auto max-w-[130px] object-contain"
+                />
+              </button>
+              <span className="hidden lg:inline font-display text-base font-semibold text-white truncate capitalize">
                 {activeSection.replace('-', ' ')}
               </span>
             </div>
 
-            {/* Quick Inline Search on Desktop */}
-            <form onSubmit={handleSearch} className="hidden md:flex items-center relative w-80">
+            {/* Quick Inline Search on Tablet & Desktop */}
+            <form onSubmit={handleSearch} className="hidden sm:flex items-center relative w-48 md:w-72 lg:w-80">
               <Search size={15} className="absolute left-3.5 text-zinc-400 pointer-events-none" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Tamil, Malayalam, Hindi, English..."
+                placeholder="Search songs, albums, artists..."
                 className="w-full h-9 pl-9 pr-3 rounded-xl bg-white/[0.05] border border-white/[0.08] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
               />
             </form>
@@ -831,6 +861,92 @@ export default function App() {
                   </div>
                 </section>
 
+                {/* Multi-Language Home Feed Filter */}
+                <section className="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Globe size={16} className="text-[var(--accent-hex)] shrink-0" />
+                      <h2 className="font-display text-sm sm:text-base font-semibold text-white">
+                        Music Languages
+                      </h2>
+                      <span className="text-xs font-mono-tabular text-zinc-400">
+                        · {settings.musicLanguages.length === REGIONAL_LANGUAGES.length
+                          ? 'All 6 languages'
+                          : settings.musicLanguages
+                              .map((id) => REGIONAL_LANGUAGES.find((l) => l.id === id)?.label || id)
+                              .join(', ')}
+                        {homeLoading ? ' · Updating...' : ''}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {settings.musicLanguages.length < REGIONAL_LANGUAGES.length && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateSettings({
+                              musicLanguages: REGIONAL_LANGUAGES.map((l) => l.id),
+                            })
+                          }
+                          className="text-xs font-medium text-[var(--accent-hex)] hover:underline whitespace-nowrap"
+                        >
+                          Select All
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('new-releases')}
+                        className="text-xs text-zinc-400 hover:text-white inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <span>By Language</span>
+                        <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                    {REGIONAL_LANGUAGES.map((lang) => {
+                      const active = settings.musicLanguages.includes(lang.id);
+                      return (
+                        <button
+                          key={lang.id}
+                          type="button"
+                          onClick={() => {
+                            const next = active
+                              ? settings.musicLanguages.filter((l) => l !== lang.id)
+                              : [...settings.musicLanguages, lang.id];
+                            if (next.length === 0) {
+                              showToast('Select at least one music language');
+                              return;
+                            }
+                            handleUpdateSettings({ musicLanguages: next });
+                          }}
+                          aria-pressed={active}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-colors ${
+                            active
+                              ? 'border-[var(--accent-hex)] bg-white/[0.09] text-white'
+                              : 'border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold truncate">{lang.label}</p>
+                            <p className="text-[11px] text-zinc-400 truncate">{lang.native}</p>
+                          </div>
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
+                              active
+                                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                                : 'border border-white/20 text-transparent'
+                            }`}
+                          >
+                            <Check size={11} strokeWidth={3} />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
                 {/* Smart Recommendations */}
                 {recommendations.length > 0 && (
                   <section className="space-y-4">
@@ -863,6 +979,58 @@ export default function App() {
                         />
                       ))}
                     </div>
+                  </section>
+                )}
+
+                {/* Fresh Tracks in Selected Languages */}
+                {(homeLoading || homeData.songs.length > 0) && (
+                  <section className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h2 className="font-display text-xl font-bold text-white">
+                          Fresh Tracks in Your Languages
+                        </h2>
+                        <p className="text-xs text-zinc-400">
+                          Latest releases across your selected regional collections
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSection('new-releases')}
+                        className="text-xs font-medium text-zinc-400 hover:text-white inline-flex items-center gap-1"
+                      >
+                        <span>All Releases</span>
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
+
+                    {homeLoading ? (
+                      <div className="space-y-2">
+                        {Array.from({ length: 4 }).map((_, i) => (
+                          <div key={i} className="h-14 rounded-xl bg-white/[0.04] animate-pulse" />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        {homeData.songs.slice(0, 8).map((t, i) => (
+                          <TrackRow
+                            key={t.id}
+                            track={t}
+                            index={i}
+                            isActive={currentTrack?.id === t.id}
+                            isPlaying={isPlaying}
+                            isLiked={likedIds.has(t.id)}
+                            isOffline={offlineIds.has(t.id)}
+                            isDownloading={downloadingIds.has(t.id)}
+                            onPlay={(tr) => playTrack(tr, homeData.songs)}
+                            onToggleLike={handleToggleLike}
+                            onAddToPlaylist={(tr) => setPickerTrack(tr)}
+                            onDownload={handleDownloadTrack}
+                            onShare={handleShareTrack}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </section>
                 )}
 
@@ -931,6 +1099,36 @@ export default function App() {
                           <div>
                             <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
                             <p className="text-xs text-zinc-400 truncate mt-0.5">{pl.subtitle || 'Playlist'}</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* New Albums by Selected Languages */}
+                {homeData.albums.length > 0 && (
+                  <section className="space-y-4">
+                    <h2 className="font-display text-xl font-bold text-white">New Albums</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                      {homeData.albums.slice(0, 10).map((alb) => (
+                        <button
+                          key={alb.id}
+                          type="button"
+                          onClick={() => handleOpenSummary(alb)}
+                          className="group glass-panel rounded-2xl p-3 text-left hover:bg-white/[0.06] transition-colors space-y-2.5"
+                        >
+                          <div className="relative aspect-square rounded-xl overflow-hidden">
+                            <ArtworkImage src={alb.artwork} alt={alb.name} className="w-full h-full group-hover:scale-105 transition-transform duration-300" />
+                            <div className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-[var(--accent-hex)] text-zinc-950 flex items-center justify-center opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all shadow-lg">
+                              <Play size={15} className="fill-current ml-0.5" />
+                            </div>
+                          </div>
+                          <div>
+                            <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
+                            <p className="text-xs text-zinc-400 truncate capitalize mt-0.5">
+                              {alb.language || alb.year || 'Album'}
+                            </p>
                           </div>
                         </button>
                       ))}
@@ -1578,6 +1776,8 @@ export default function App() {
                 onPauseMusic={() => {
                   audioEngine.togglePlay(false).catch(() => {});
                 }}
+                onClose={() => setActiveSection('home')}
+                autoFullScreen={settings.autoFullScreen}
               />
             )}
 
@@ -1641,17 +1841,22 @@ export default function App() {
           isPlaying={isPlaying}
           currentTime={currentTime}
           duration={duration}
+          volume={volume}
           isLiked={currentTrack ? likedIds.has(currentTrack.id) : false}
           qualityLabel={qualityLabel}
           sleepRemainingSec={sleepRemainingSec}
           onTogglePlay={() => audioEngine.togglePlay()}
           onPrev={playPrev}
           onNext={() => playNext(false)}
+          onVolumeChange={(v) => {
+            setVolume(v);
+            audioEngine.setVolume(v);
+          }}
           onToggleLike={handleToggleLike}
           onExpand={() => setFullPlayerOpen(true)}
         />
 
-        {/* Full Screen Player + Auto-Scrolling Synced Lyrics */}
+        {/* Full Screen Player + Cover / Auto-Scrolling Synced Lyrics */}
         <FullPlayer
           isOpen={fullPlayerOpen}
           onClose={() => setFullPlayerOpen(false)}
@@ -1660,7 +1865,6 @@ export default function App() {
           isPlaying={isPlaying}
           currentTime={currentTime}
           duration={duration}
-          volume={volume}
           shuffle={shuffle}
           repeatMode={repeatMode}
           crossfadeSeconds={settings.crossfadeSeconds}
@@ -1671,6 +1875,8 @@ export default function App() {
           isOffline={currentTrack ? offlineIds.has(currentTrack.id) : false}
           isDownloading={currentTrack ? downloadingIds.has(currentTrack.id) : false}
           sleepRemainingSec={sleepRemainingSec}
+          autoFullScreen={settings.autoFullScreen}
+          rgbCoverBackground={settings.rgbCoverBackground}
           onSetSleepTimer={(mins) => {
             if (mins === null) {
               setSleepRemainingSec(null);
@@ -1685,10 +1891,6 @@ export default function App() {
           onPrev={playPrev}
           onNext={() => playNext(false)}
           onSeek={(sec) => audioEngine.seek(sec)}
-          onVolumeChange={(v) => {
-            setVolume(v);
-            audioEngine.setVolume(v);
-          }}
           onToggleShuffle={() => setShuffle((s) => !s)}
           onCycleRepeat={() =>
             setRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
@@ -1730,7 +1932,7 @@ export default function App() {
 
         {/* Toast Notification */}
         {toast && (
-          <div className="fixed bottom-20 right-5 z-50 glass-elevated px-4 py-2.5 rounded-xl text-xs font-medium text-white shadow-xl border border-white/[0.12]">
+          <div className="fixed bottom-24 right-4 sm:right-5 z-50 glass-elevated px-4 py-2.5 rounded-xl text-xs font-medium text-white shadow-xl border border-white/[0.12]">
             {toast}
           </div>
         )}

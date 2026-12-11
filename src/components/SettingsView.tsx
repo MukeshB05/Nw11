@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check } from 'lucide-react';
+import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar } from 'lucide-react';
 import {
   GlassAppearance,
   RegionalLanguage,
@@ -8,12 +8,30 @@ import {
   UserSettings,
 } from '../types/music';
 import {
+  DEVELOPER_INFO,
   INTERFACE_LANGUAGES,
   REGIONAL_LANGUAGES,
   STREAMING_QUALITY_OPTIONS,
   THEME_ACCENTS,
 } from '../lib/constants';
 import { audioEngine } from '../lib/audioEngine';
+
+function formatAutomaticLastUpdated(): string {
+  try {
+    const raw = typeof __APP_LAST_UPDATED__ === 'string' ? __APP_LAST_UPDATED__ : new Date().toISOString();
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw;
+    return new Intl.DateTimeFormat(undefined, {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(d);
+  } catch {
+    return new Date().toLocaleDateString();
+  }
+}
 
 interface SettingsViewProps {
   user: User | null;
@@ -36,6 +54,8 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceStatus, setDeviceStatus] = useState('');
+  const [devLogoFailed, setDevLogoFailed] = useState(false);
+  const lastUpdatedDisplay = formatAutomaticLastUpdated();
 
   useEffect(() => {
     const loadDevices = async () => {
@@ -239,6 +259,44 @@ export function SettingsView({
             })}
           </div>
         </div>
+
+        {/* Full Player Dynamic RGB Cover Background Toggle */}
+        <div className="pt-4 border-t border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-white">Full Player RGB Cover Background</p>
+            <p className="text-xs text-zinc-400">
+              Automatically extract RGB colors from the playing song&apos;s cover image for the Full Player backdrop and glow.
+            </p>
+          </div>
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.05] border border-white/[0.08] self-start sm:self-auto shrink-0"
+            role="group"
+            aria-label="Full Player RGB Cover Background"
+          >
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ rgbCoverBackground: true })}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[36px] ${
+                settings.rgbCoverBackground
+                  ? 'bg-[var(--accent-hex)] text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              On
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ rgbCoverBackground: false })}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[36px] ${
+                !settings.rgbCoverBackground
+                  ? 'bg-white/[0.16] text-white'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Off
+            </button>
+          </div>
+        </div>
       </section>
 
       {/* 4. Streaming Quality & Audio Output Device */}
@@ -315,29 +373,117 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* 5. Notifications */}
-      <section className="glass-panel rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
-            <Bell size={17} className="text-[var(--accent-hex)]" />
-            <h2>New Track &amp; Album Release Alerts</h2>
+      {/* 5. Automatic Full Screen Mode & Notifications */}
+      <section className="glass-panel rounded-2xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.07]">
+          <div className="space-y-1">
+            <h2 className="text-white font-display font-semibold text-base">
+              Automatic Full Screen Mode
+            </h2>
+            <p className="text-xs text-zinc-400">
+              Automatically expand into full-screen lyrics &amp; player view when starting playback, and enter browser full-screen on Live TV across mobile, tablet, and desktop.
+            </p>
           </div>
-          <p className="text-xs text-zinc-400">
-            Receive notifications when new songs, playlists, or albums drop in your selected regional languages.
-          </p>
+
+          <button
+            type="button"
+            onClick={() => onUpdateSettings({ autoFullScreen: !settings.autoFullScreen })}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto ${
+              settings.autoFullScreen
+                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                : 'bg-white/[0.08] text-zinc-200 hover:bg-white/[0.14]'
+            }`}
+          >
+            {settings.autoFullScreen ? 'Auto Full Screen: On' : 'Auto Full Screen: Off'}
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onRequestNotifications}
-          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            settings.notificationsEnabled
-              ? 'bg-[var(--accent-hex)] text-zinc-950'
-              : 'bg-white/[0.08] text-zinc-200 hover:bg-white/[0.14]'
-          }`}
-        >
-          {settings.notificationsEnabled ? 'Alerts Active' : 'Enable Alerts'}
-        </button>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
+              <Bell size={17} className="text-[var(--accent-hex)]" />
+              <h2>New Track &amp; Album Release Alerts</h2>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Receive notifications when new songs, playlists, or albums drop in your selected regional languages.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onRequestNotifications}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto ${
+              settings.notificationsEnabled
+                ? 'bg-[var(--accent-hex)] text-zinc-950'
+                : 'bg-white/[0.08] text-zinc-200 hover:bg-white/[0.14]'
+            }`}
+          >
+            {settings.notificationsEnabled ? 'Alerts Active' : 'Enable Alerts'}
+          </button>
+        </div>
+      </section>
+
+      {/* 6. Developer Option */}
+      <section className="glass-panel rounded-2xl p-6 space-y-5">
+        <div className="flex items-center gap-2.5 text-white font-display font-semibold text-lg">
+          <Code2 size={19} className="text-[var(--accent-hex)]" />
+          <h2>Developer Option</h2>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 pt-1">
+          <div className="flex items-center gap-4 min-w-0">
+            {devLogoFailed ? (
+              <div className="w-16 h-16 rounded-2xl bg-white/[0.06] ring-1 ring-white/15 flex items-center justify-center text-[var(--accent-hex)] shrink-0">
+                <Code2 size={28} />
+              </div>
+            ) : (
+              <div className="w-16 h-16 rounded-2xl bg-white/[0.04] ring-1 ring-white/15 overflow-hidden flex items-center justify-center shrink-0">
+                <img
+                  src={DEVELOPER_INFO.logo}
+                  alt={DEVELOPER_INFO.name}
+                  referrerPolicy="no-referrer"
+                  onError={() => setDevLogoFailed(true)}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            )}
+
+            <div className="min-w-0 space-y-1">
+              <p className="font-display text-lg font-bold text-white truncate">
+                {DEVELOPER_INFO.name}
+              </p>
+              <p className="text-xs sm:text-sm text-zinc-300 flex items-center gap-1.5">
+                <MapPin size={14} className="text-[var(--accent-hex)] shrink-0" />
+                <span>{DEVELOPER_INFO.location}</span>
+              </p>
+              <p className="text-xs text-zinc-400 flex items-center gap-1.5 font-mono-tabular">
+                <Calendar size={13} className="text-zinc-400 shrink-0" />
+                <span>Website Last Updated: {lastUpdatedDisplay}</span>
+              </p>
+              <p className="text-xs text-zinc-400 truncate">
+                Website:{' '}
+                <a
+                  href={DEVELOPER_INFO.website}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[var(--accent-hex)] hover:underline"
+                >
+                  {DEVELOPER_INFO.website}
+                </a>
+              </p>
+            </div>
+          </div>
+
+          <a
+            href={DEVELOPER_INFO.website}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 self-start sm:self-center min-h-[42px]"
+          >
+            <span>Visit Website</span>
+            <ExternalLink size={14} />
+          </a>
+        </div>
       </section>
     </div>
   );

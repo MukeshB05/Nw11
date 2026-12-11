@@ -1,5 +1,6 @@
 import { StreamingQuality, Track } from '../types/music';
 import { getBestStreamUrl } from './musicApi';
+import { buildMp3WithCoverArt } from './mp3Exporter';
 
 const DB_NAME = 'dreamly5_offline_db';
 const DB_VERSION = 1;
@@ -42,20 +43,13 @@ export async function getAllOfflineTracks(): Promise<OfflineRecord[]> {
   }
 }
 
-export async function getOfflineTrackBlobUrl(trackId: string): Promise<string | null> {
+export async function getOfflineTrackRecord(trackId: string): Promise<OfflineRecord | null> {
   try {
     const db = await openDB();
     return new Promise((resolve) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(trackId);
-      req.onsuccess = () => {
-        const rec = req.result as OfflineRecord | undefined;
-        if (rec?.blob) {
-          resolve(URL.createObjectURL(rec.blob));
-        } else {
-          resolve(null);
-        }
-      };
+      req.onsuccess = () => resolve((req.result as OfflineRecord | undefined) || null);
       req.onerror = () => resolve(null);
     });
   } catch {
@@ -63,48 +57,57 @@ export async function getOfflineTrackBlobUrl(trackId: string): Promise<string | 
   }
 }
 
+export async function getOfflineTrackBlobUrl(trackId: string): Promise<string | null> {
+  const rec = await getOfflineTrackRecord(trackId);
+  return rec?.blob ? URL.createObjectURL(rec.blob) : null;
+}
+
 export async function saveTrackOffline(
   track: Track,
   quality: StreamingQuality,
   triggerBrowserDownload = false
 ): Promise<OfflineRecord> {
-  const url = getBestStreamUrl(track, quality);
-  if (!url) {
-    throw new Error('No downloadable stream URL found for this track.');
-  }
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Download failed (${response.status})`);
-  }
-  const blob = await response.blob();
-  const record: OfflineRecord = {
-    id: track.id,
-    track,
-    blob,
-    sizeBytes: blob.size,
-    cachedAt: Date.now(),
-    quality: quality === 'lossless' ? '320kbps Master' : quality,
-  };
+  let record = await getOfflineTrackRecord(track.id);
 
-  const db = await openDB();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  if (!record?.blob) {
+    const url = getBestStreamUrl(track, quality);
+    if (!url) {
+      throw new Error('No downloadable stream URL found for this track.');
+    }
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Download failed (${response.status})`);
+    }
+    const blob = await response.blob();
+    record = {
+      id: track.id,
+      track,
+      blob,
+      sizeBytes: blob.size,
+      cachedAt: Date.now(),
+      quality: quality === 'lossless' ? '320kbps Master' : quality,
+    };
+
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(record!);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
 
   if (triggerBrowserDownload) {
-    const ext = blob.type.includes('mp4') ? 'm4a' : 'mp3';
+    const exported = await buildMp3WithCoverArt(record.blob, track, quality);
     const safeName = `${track.title} - ${track.artist}`.replace(/[\\/:*?"<>|]/g, '').slice(0, 80);
-    const objectUrl = URL.createObjectURL(blob);
+    const objectUrl = URL.createObjectURL(exported.blob);
     const a = document.createElement('a');
     a.href = objectUrl;
-    a.download = `${safeName}.${ext}`;
+    a.download = `${safeName}.${exported.ext}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
   }
 
   return record;

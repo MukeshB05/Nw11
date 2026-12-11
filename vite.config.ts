@@ -4,8 +4,37 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function getLatestProjectUpdateIso(rootDir: string): string {
+  let latestMs = 0;
+  const visit = (target: string) => {
+    try {
+      const stat = fs.statSync(target);
+      if (stat.isDirectory()) {
+        for (const entry of fs.readdirSync(target)) {
+          if (entry === 'node_modules' || entry === 'dist' || entry === '.git') continue;
+          visit(path.join(target, entry));
+        }
+      } else if (stat.mtimeMs > latestMs) {
+        latestMs = stat.mtimeMs;
+      }
+    } catch {
+      // ignore missing paths
+    }
+  };
+
+  visit(path.join(rootDir, 'src'));
+  visit(path.join(rootDir, 'index.html'));
+  visit(path.join(rootDir, 'package.json'));
+
+  return latestMs > 0 ? new Date(latestMs).toISOString() : new Date().toISOString();
+}
+
 export default defineConfig(() => {
+  const lastUpdatedIso = getLatestProjectUpdateIso(__dirname);
   return {
+    define: {
+      __APP_LAST_UPDATED__: JSON.stringify(lastUpdatedIso),
+    },
     plugins: [
       react(),
       tailwindcss(),

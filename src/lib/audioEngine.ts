@@ -22,7 +22,8 @@ class StudioAudioEngine {
   private isGraphConnected = false;
   private crossfadeSeconds = 4;
   private crossfadeTriggered = false;
-  private volume = 0.85;
+  private volume = 1;
+  private sleepRatio = 1;
   private eqBands: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   private preampDb = 0;
   private callbacks: AudioEngineCallbacks | null = null;
@@ -34,11 +35,24 @@ class StudioAudioEngine {
     this.deckB.crossOrigin = 'anonymous';
     this.deckA.preload = 'auto';
     this.deckB.preload = 'auto';
-    this.deckA.volume = this.volume;
-    this.deckB.volume = this.volume;
+
+    const initialGain = this.toPerceptualGain(this.volume);
+    try {
+      this.deckA.volume = initialGain;
+      this.deckB.volume = initialGain;
+    } catch {
+      // Ignore read-only element volume on iOS Safari
+    }
 
     this.bindDeckEvents(this.deckA, 'A');
     this.bindDeckEvents(this.deckB, 'B');
+  }
+
+  public unlock() {
+    this.ensureAudioGraph();
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   public setCallbacks(cb: AudioEngineCallbacks) {
@@ -72,7 +86,12 @@ class StudioAudioEngine {
     });
 
     audio.addEventListener('play', () => {
-      if (this.activeDeck === deckId) this.callbacks?.onPlayStateChange(true);
+      if (this.activeDeck === deckId) {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        this.callbacks?.onPlayStateChange(true);
+      }
     });
 
     audio.addEventListener('pause', () => {
@@ -126,7 +145,8 @@ class StudioAudioEngine {
       this.analyser.smoothingTimeConstant = 0.82;
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.volume;
+      const gainVal = this.toPerceptualGain(this.volume * this.sleepRatio);
+      this.masterGain.gain.value = gainVal;
 
       srcA.connect(this.gainA);
       srcB.connect(this.gainB);
@@ -142,11 +162,60 @@ class StudioAudioEngine {
       this.analyser.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
-      this.deckA.volume = 1;
-      this.deckB.volume = 1;
+      // Keep HTMLMediaElement volume at 1 when routed through Web Audio so masterGain controls volume universally
+      try {
+        this.deckA.volume = 1;
+        this.deckB.volume = 1;
+      } catch {
+        // Ignore read-only element volume on iOS
+      }
+      this.deckA.muted = this.volume * this.sleepRatio === 0;
+      this.deckB.muted = this.volume * this.sleepRatio === 0;
       this.isGraphConnected = true;
     } catch {
       // Fallback gracefully to direct HTML5 audio if Web Audio graph is restricted
+      this.isGraphConnected = false;
+    }
+  }
+
+  private toPerceptualGain(vol: number): number {
+    const clamped = Math.max(0, Math.min(1, vol));
+    if (clamped === 0) return 0;
+    return Math.pow(clamped, 1.75);
+  }
+
+  private applyVolumeToOutputs() {
+    const effectiveVol = Math.max(0, Math.min(1, this.volume * this.sleepRatio));
+    const gainVal = this.toPerceptualGain(effectiveVol);
+    const isMuted = effectiveVol === 0;
+
+    this.deckA.muted = isMuted;
+    this.deckB.muted = isMuted;
+
+    if (this.isGraphConnected && this.masterGain && this.ctx) {
+      // Keep element volumes at unity so Web Audio masterGain is the single source of truth on all browsers/devices
+      try {
+        if (this.deckA.volume !== 1) this.deckA.volume = 1;
+        if (this.deckB.volume !== 1) this.deckB.volume = 1;
+      } catch {
+        // Ignore on iOS Safari
+      }
+
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      if (this.ctx.state === 'running') {
+        this.masterGain.gain.setTargetAtTime(gainVal, now, 0.015);
+      } else {
+        this.masterGain.gain.setValueAtTime(gainVal, now);
+        this.masterGain.gain.value = gainVal;
+      }
+    } else {
+      try {
+        this.deckA.volume = gainVal;
+        this.deckB.volume = gainVal;
+      } catch {
+        // Ignore on iOS Safari if Web Audio was unavailable
+      }
     }
   }
 
@@ -179,6 +248,8 @@ class StudioAudioEngine {
     incomingDeck.src = url;
     incomingDeck.load();
 
+    this.applyVolumeToOutputs();
+
     if (this.ctx && incomingGain && outgoingGain) {
       const now = this.ctx.currentTime;
       if (withCrossfade && this.crossfadeSeconds > 0 && !outgoingDeck.paused) {
@@ -205,6 +276,10 @@ class StudioAudioEngine {
     }
 
     await incomingDeck.play();
+    if (this.ctx && this.ctx.state === 'suspended') {
+      await this.ctx.resume().catch(() => {});
+    }
+    this.applyVolumeToOutputs();
   }
 
   public async togglePlay(shouldPlay?: boolean): Promise<boolean> {
@@ -215,7 +290,13 @@ class StudioAudioEngine {
     const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
     const playTarget = typeof shouldPlay === 'boolean' ? shouldPlay : deck.paused;
     if (playTarget) {
-      if (deck.src) await deck.play();
+      if (deck.src) {
+        await deck.play();
+        if (this.ctx && this.ctx.state === 'suspended') {
+          await this.ctx.resume().catch(() => {});
+        }
+        this.applyVolumeToOutputs();
+      }
       return true;
     } else {
       deck.pause();
@@ -234,22 +315,15 @@ class StudioAudioEngine {
 
   public setVolume(vol: number) {
     this.volume = Math.max(0, Math.min(1, vol));
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.02);
-    } else {
-      this.deckA.volume = this.volume;
-      this.deckB.volume = this.volume;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
     }
+    this.applyVolumeToOutputs();
   }
 
   public fadeVolumeForSleep(ratio: number) {
-    const target = Math.max(0, Math.min(1, this.volume * ratio));
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.1);
-    } else {
-      this.deckA.volume = target;
-      this.deckB.volume = target;
-    }
+    this.sleepRatio = Math.max(0, Math.min(1, ratio));
+    this.applyVolumeToOutputs();
   }
 
   public setCrossfadeSeconds(sec: number) {

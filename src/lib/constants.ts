@@ -8,10 +8,17 @@ export const TV_URL = 'https://tv23.mukeshlive.workers.dev';
 export const TV_BANNER_URL = 'https://tv23.mukeshlive.workers.dev/image/Dreamly5livetv.png';
 
 export const BRAND_ASSETS = {
-  logo: '/src/assets/images/dreamly_brand_mark_1797011917052.jpg',
+  logo: 'https://mukeshmusic4u.pages.dev/image/dreamly5musictv.png',
   heroStudio: '/src/assets/images/hero_studio_acoustics_1797011914778.jpg',
   playlistNights: '/src/assets/images/playlist_regional_nights_1797011917737.jpg',
   playlistLossless: '/src/assets/images/playlist_lossless_master_1797011916630.jpg',
+};
+
+export const DEVELOPER_INFO = {
+  logo: 'https://mukeshmusic4u.pages.dev/image/MukeshB.png',
+  name: 'Mukesh B',
+  location: 'Places near Marthandam, Kanyakumari District',
+  website: 'https://mukeshb.pages.dev',
 };
 
 export const REGIONAL_LANGUAGES: { id: RegionalLanguage; label: string; native: string }[] = [
@@ -134,4 +141,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   notificationsEnabled: true,
   audioOutputDeviceId: 'default',
+  autoFullScreen: false,
+  rgbCoverBackground: true,
 };
