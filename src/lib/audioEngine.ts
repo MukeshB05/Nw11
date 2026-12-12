@@ -35,6 +35,10 @@ class StudioAudioEngine {
     this.deckB.crossOrigin = 'anonymous';
     this.deckA.preload = 'auto';
     this.deckB.preload = 'auto';
+    this.deckA.setAttribute('playsinline', 'true');
+    this.deckB.setAttribute('playsinline', 'true');
+    this.deckA.setAttribute('webkit-playsinline', 'true');
+    this.deckB.setAttribute('webkit-playsinline', 'true');
 
     const initialGain = this.toPerceptualGain(this.volume);
     try {
@@ -60,6 +64,17 @@ class StudioAudioEngine {
   }
 
   private bindDeckEvents(audio: HTMLAudioElement, deckId: 'A' | 'B') {
+    const emitPosition = () => {
+      if (this.activeDeck !== deckId) return;
+      const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
+      const cur = audio.currentTime || 0;
+      this.callbacks?.onTimeUpdate(cur, dur);
+    };
+
+    audio.addEventListener('loadedmetadata', emitPosition);
+    audio.addEventListener('durationchange', emitPosition);
+    audio.addEventListener('seeked', emitPosition);
+
     audio.addEventListener('timeupdate', () => {
       if (this.activeDeck !== deckId) return;
       const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
@@ -231,7 +246,7 @@ class StudioAudioEngine {
   public async playUrl(url: string, withCrossfade = false): Promise<void> {
     this.ensureAudioGraph();
     if (this.ctx && this.ctx.state === 'suspended') {
-      await this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch(() => {});
     }
 
     const prevActiveDeck = this.activeDeck;
@@ -290,7 +305,7 @@ class StudioAudioEngine {
 
     await incomingDeck.play();
     if (this.ctx && this.ctx.state === 'suspended') {
-      await this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch(() => {});
     }
     this.applyVolumeToOutputs();
   }
@@ -298,7 +313,7 @@ class StudioAudioEngine {
   public async togglePlay(shouldPlay?: boolean): Promise<boolean> {
     this.ensureAudioGraph();
     if (this.ctx && this.ctx.state === 'suspended') {
-      await this.ctx.resume().catch(() => {});
+      this.ctx.resume().catch(() => {});
     }
     const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
     const activeGain = this.activeDeck === 'A' ? this.gainA : this.gainB;
@@ -317,7 +332,7 @@ class StudioAudioEngine {
         }
         await deck.play();
         if (this.ctx && this.ctx.state === 'suspended') {
-          await this.ctx.resume().catch(() => {});
+          this.ctx.resume().catch(() => {});
         }
         this.applyVolumeToOutputs();
       }
@@ -330,11 +345,30 @@ class StudioAudioEngine {
     }
   }
 
-  public seek(seconds: number) {
+  public seek(seconds: number): { position: number; duration: number } {
     const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
-    if (Number.isFinite(deck.duration) && deck.duration > 0) {
-      deck.currentTime = Math.max(0, Math.min(deck.duration, seconds));
+    const dur = Number.isFinite(deck.duration) ? deck.duration : 0;
+    if (dur > 0) {
+      const clamped = Math.max(0, Math.min(dur, seconds));
+      deck.currentTime = clamped;
+      return { position: clamped, duration: dur };
     }
+    return { position: 0, duration: 0 };
+  }
+
+  public seekBy(deltaSeconds: number): { position: number; duration: number } {
+    const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
+    const dur = Number.isFinite(deck.duration) ? deck.duration : 0;
+    const cur = deck.currentTime || 0;
+    return this.seek(cur + deltaSeconds);
+  }
+
+  public getPosition(): { position: number; duration: number } {
+    const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
+    return {
+      position: deck.currentTime || 0,
+      duration: Number.isFinite(deck.duration) ? deck.duration : 0,
+    };
   }
 
   public setVolume(vol: number) {

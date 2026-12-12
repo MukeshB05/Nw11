@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { Play, Pause, SkipBack, SkipForward, Maximize2, Heart, Timer, Volume2, VolumeX } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  Maximize2,
+  Heart,
+  Timer,
+  Volume2,
+  VolumeX,
+  PictureInPicture2,
+} from 'lucide-react';
 import { Track } from '../types/music';
 import { formatTime } from '../lib/audioEngine';
 import { ArtworkImage } from './ArtworkImage';
@@ -13,6 +24,8 @@ interface MiniPlayerProps {
   isLiked: boolean;
   qualityLabel: string;
   sleepRemainingSec: number | null;
+  floatingSupported?: boolean;
+  onToggleFloating?: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -30,6 +43,8 @@ export function MiniPlayer({
   isLiked,
   qualityLabel,
   sleepRemainingSec,
+  floatingSupported = false,
+  onToggleFloating,
   onTogglePlay,
   onPrev,
   onNext,
@@ -60,7 +75,6 @@ export function MiniPlayer({
 
   return (
     <div className="fixed bottom-0 left-0 right-0 lg:left-72 z-30 glass-elevated border-t border-white/[0.1] pb-[env(safe-area-inset-bottom)]">
-
       {/* Thin precision progress strip */}
       <div className="h-[3px] w-full bg-white/[0.08] overflow-hidden">
         <div
@@ -69,12 +83,12 @@ export function MiniPlayer({
         />
       </div>
 
-      <div className="px-2.5 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-4 max-w-7xl mx-auto">
+      <div className="px-2.5 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3.5 max-w-7xl mx-auto">
         {/* Track Info - Click to expand Full Player */}
         <button
           type="button"
           onClick={onExpand}
-          className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 text-left group"
+          className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 text-left group min-h-[44px]"
         >
           <ArtworkImage
             src={track.artworkSmall || track.artwork}
@@ -107,7 +121,7 @@ export function MiniPlayer({
           <button
             type="button"
             onClick={() => onToggleLike(track)}
-            className={`hidden sm:flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl transition-colors ${
+            className={`hidden sm:flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl transition-colors ${
               isLiked ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
             }`}
             aria-label="Like track"
@@ -118,28 +132,28 @@ export function MiniPlayer({
           <button
             type="button"
             onClick={onPrev}
-            className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="min-w-[38px] min-h-[38px] sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors"
             aria-label="Previous track"
           >
-            <SkipBack size={16} className="sm:w-[18px] sm:h-[18px]" />
+            <SkipBack size={17} className="sm:w-[18px] sm:h-[18px]" />
           </button>
 
           <button
             type="button"
             onClick={onTogglePlay}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform mx-0.5"
+            className="w-10 h-10 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform mx-0.5"
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
-            {isPlaying ? <Pause size={17} className="fill-current" /> : <Play size={17} className="fill-current ml-0.5" />}
+            {isPlaying ? <Pause size={18} className="fill-current" /> : <Play size={18} className="fill-current ml-0.5" />}
           </button>
 
           <button
             type="button"
             onClick={onNext}
-            className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="min-w-[38px] min-h-[38px] sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors"
             aria-label="Next track"
           >
-            <SkipForward size={16} className="sm:w-[18px] sm:h-[18px]" />
+            <SkipForward size={17} className="sm:w-[18px] sm:h-[18px]" />
           </button>
 
           {/* Inline Volume Control (visible on >= sm desktop/tablet viewports) */}
@@ -147,7 +161,7 @@ export function MiniPlayer({
             <button
               type="button"
               onClick={handleMuteToggle}
-              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-zinc-300 hover:text-white"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-zinc-300 hover:text-white"
               aria-label={volume === 0 ? 'Unmute' : 'Mute'}
               title={volume === 0 ? 'Unmute' : 'Mute'}
             >
@@ -175,13 +189,25 @@ export function MiniPlayer({
             {formatTime(currentTime)} / {formatTime(duration)}
           </span>
 
+          {floatingSupported && onToggleFloating && (
+            <button
+              type="button"
+              onClick={onToggleFloating}
+              className="hidden sm:flex min-w-[38px] min-h-[38px] items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
+              aria-label="Open floating notification mini player"
+              title="Floating Mini Player"
+            >
+              <PictureInPicture2 size={16} />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onExpand}
-            className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="min-w-[38px] min-h-[38px] sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
             aria-label="Open full player and lyrics"
           >
-            <Maximize2 size={15} className="sm:w-4 sm:h-4" />
+            <Maximize2 size={16} />
           </button>
         </div>
       </div>

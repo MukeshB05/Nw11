@@ -79,6 +79,16 @@ import {
 } from './lib/offlineStorage';
 import { formatBrandedTrackTitle } from './lib/mp3Exporter';
 import { audioEngine } from './lib/audioEngine';
+import {
+  registerMediaSessionHandlers,
+  syncMediaSessionMetadata,
+  syncMediaSessionPlaybackState,
+  syncMediaSessionPosition,
+} from './lib/mediaSession';
+import {
+  floatingMiniPlayer,
+  isFloatingMiniPlayerSupported,
+} from './lib/pipMiniPlayer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SlidingMenu } from './components/SlidingMenu';
 import { ArtworkImage } from './components/ArtworkImage';
@@ -684,19 +694,124 @@ export default function App() {
     playTrack(q[prevIdx], undefined, false);
   }, [currentTime, playTrack]);
 
+  const playNextRef = useRef(playNext);
+  const playPrevRef = useRef(playPrev);
+  useEffect(() => {
+    playNextRef.current = playNext;
+    playPrevRef.current = playPrev;
+  }, [playNext, playPrev]);
+
   // Wire audio engine callbacks
   useEffect(() => {
     audioEngine.setCallbacks({
       onTimeUpdate: (cur, dur) => {
         setCurrentTime(cur);
-        if (dur > 0) setDuration(dur);
+        if (dur > 0) {
+          setDuration(dur);
+          syncMediaSessionPosition(cur, dur);
+        }
       },
       onEnded: () => playNext(false),
       onCrossfadeTrigger: () => playNext(true),
-      onPlayStateChange: (playing) => setIsPlaying(playing),
+      onPlayStateChange: (playing) => {
+        setIsPlaying(playing);
+        syncMediaSessionPlaybackState(playing, Boolean(currentTrackRef.current));
+        const pos = audioEngine.getPosition();
+        if (pos.duration > 0) {
+          syncMediaSessionPosition(pos.position, pos.duration, true);
+        }
+      },
       onError: (msg) => showToast(msg),
     });
   }, [playNext, showToast]);
+
+  // Sync OS Notification / Lock-Screen / Tab Media Session Metadata & State
+  useEffect(() => {
+    syncMediaSessionMetadata(currentTrack);
+    syncMediaSessionPlaybackState(isPlaying, Boolean(currentTrack));
+    if (currentTrack) {
+      const pos = audioEngine.getPosition();
+      const dur = pos.duration || currentTrack.duration || 0;
+      if (dur > 0) {
+        syncMediaSessionPosition(pos.position, dur, true);
+      }
+    }
+  }, [currentTrack, isPlaying]);
+
+  // Sync Floating Tab Mini-Player (Document Picture-in-Picture)
+  useEffect(() => {
+    floatingMiniPlayer.setCallbacks({
+      onTogglePlay: () => {
+        audioEngine.togglePlay().catch(() => {});
+      },
+      onPrev: () => playPrevRef.current(),
+      onNext: () => playNextRef.current(false),
+      onSeek: (sec) => {
+        const res = audioEngine.seek(sec);
+        setCurrentTime(res.position);
+        if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+      },
+    });
+  }, []);
+
+  useEffect(() => {
+    floatingMiniPlayer.update({
+      track: currentTrack,
+      isPlaying,
+      currentTime,
+      duration,
+    });
+  }, [currentTrack, isPlaying, currentTime, duration]);
+
+  // Register Media Session controls for Mobile Notification Shade, iOS Lock Screen & Browser Tabs
+  useEffect(() => {
+    const unregister = registerMediaSessionHandlers({
+      onPlay: () => {
+        audioEngine.togglePlay(true).catch(() => {});
+      },
+      onPause: () => {
+        audioEngine.togglePlay(false).catch(() => {});
+      },
+      onPreviousTrack: () => playPrevRef.current(),
+      onNextTrack: () => playNextRef.current(false),
+      onSeekTo: (seekTime) => {
+        const res = audioEngine.seek(seekTime);
+        setCurrentTime(res.position);
+        if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+      },
+      onSeekBackward: (offsetSec) => {
+        const res = audioEngine.seekBy(-offsetSec);
+        setCurrentTime(res.position);
+        if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+      },
+      onSeekForward: (offsetSec) => {
+        const res = audioEngine.seekBy(offsetSec);
+        setCurrentTime(res.position);
+        if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+      },
+      onStop: () => {
+        audioEngine.togglePlay(false).catch(() => {});
+        audioEngine.seek(0);
+        setCurrentTime(0);
+        syncMediaSessionPlaybackState(false, Boolean(currentTrackRef.current));
+      },
+    });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && currentTrackRef.current) {
+        const pos = audioEngine.getPosition();
+        if (pos.duration > 0) {
+          syncMediaSessionPosition(pos.position, pos.duration, true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      unregister();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   // Sleep Timer Countdown & Smooth Fade-Out
   useEffect(() => {
@@ -2432,6 +2547,15 @@ export default function App() {
           isLiked={currentTrack ? likedIds.has(currentTrack.id) : false}
           qualityLabel={qualityLabel}
           sleepRemainingSec={sleepRemainingSec}
+          floatingSupported={isFloatingMiniPlayerSupported()}
+          onToggleFloating={() => {
+            floatingMiniPlayer.toggle({
+              track: currentTrack,
+              isPlaying,
+              currentTime,
+              duration,
+            });
+          }}
           onTogglePlay={() => audioEngine.togglePlay()}
           onPrev={playPrev}
           onNext={() => playNext(false)}
