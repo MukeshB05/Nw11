@@ -109,6 +109,9 @@ import { CollectionDetailModal } from './components/CollectionDetailModal';
 import { DownloadStatusPanel } from './components/DownloadStatusPanel';
 import { CreatePlaylistModal, CreatePlaylistPayload } from './components/CreatePlaylistModal';
 import { PlaylistArtwork } from './components/PlaylistArtwork';
+import { SplashScreen } from './components/SplashScreen';
+import { BrandLogo } from './components/BrandLogo';
+import { splashAudio } from './lib/splashAudio';
 
 const STORAGE_KEYS = {
   settings: 'dreamly5_settings_v1',
@@ -130,6 +133,7 @@ function readLocalJson<T>(key: string, fallback: T): T {
 
 export default function App() {
   // Navigation & layout
+  const [showSplash, setShowSplash] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<SectionId>('home');
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
@@ -646,6 +650,8 @@ export default function App() {
   // Play track core function
   const playTrack = useCallback(
     async (rawTrack: Track, nextQueue?: Track[], withCrossfade = false) => {
+      splashAudio.stop(true);
+      setShowSplash(false);
       audioEngine.unlock();
       if (nextQueue && nextQueue.length > 0) {
         setQueue(nextQueue);
@@ -1324,11 +1330,10 @@ export default function App() {
                 className="lg:hidden shrink-0 flex items-center"
                 aria-label="Dreamly5 Home"
               >
-                <img
-                  src={BRAND_ASSETS.logo}
-                  alt="Dreamly5 Music"
-                  referrerPolicy="no-referrer"
-                  className="h-7 sm:h-8 w-auto max-w-[130px] object-contain"
+                <BrandLogo
+                  className="h-7 sm:h-8 w-auto max-w-[140px] object-contain"
+                  markSizeClass="w-7 h-7"
+                  textSizeClass="text-base"
                 />
               </button>
               <span className="hidden lg:inline font-display text-base font-semibold text-white truncate capitalize">
@@ -2732,10 +2737,22 @@ export default function App() {
                       : 'New release notifications muted'
                   );
                 }}
+                onPreviewSplash={() => {
+                  audioEngine.togglePlay(false);
+                  setShowSplash(true);
+                }}
               />
             )}
           </main>
         </div>
+
+        {/* Startup SplashScreen with Dreamly5 Logo & Web Audio Ambient Intro Music */}
+        <SplashScreen
+          isOpen={showSplash}
+          musicEnabled={settings.splashMusicEnabled ?? true}
+          onToggleMusicEnabled={(enabled) => handleUpdateSettings({ splashMusicEnabled: enabled })}
+          onFinish={() => setShowSplash(false)}
+        />
 
         {/* Mini Player */}
         <MiniPlayer

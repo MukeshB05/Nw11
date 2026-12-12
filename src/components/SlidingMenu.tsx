@@ -21,7 +21,8 @@ import {
   Layers,
 } from 'lucide-react';
 import { RegionalLanguage, SectionId } from '../types/music';
-import { BRAND_ASSETS, REGIONAL_LANGUAGES } from '../lib/constants';
+import { REGIONAL_LANGUAGES } from '../lib/constants';
+import { BrandLogo } from './BrandLogo';
 
 interface SlidingMenuProps {
   isOpen: boolean;
@@ -132,11 +133,10 @@ export function SlidingMenu({
               className="flex items-center text-left group focus-visible:outline-none min-w-0"
               aria-label="Dreamly5 Home"
             >
-              <img
-                src={BRAND_ASSETS.logo}
-                alt="Dreamly5 Music"
-                referrerPolicy="no-referrer"
+              <BrandLogo
                 className="h-9 sm:h-10 w-auto max-w-[185px] object-contain group-hover:opacity-90 transition-opacity"
+                markSizeClass="w-9 h-9"
+                textSizeClass="text-lg"
               />
             </button>
             <button

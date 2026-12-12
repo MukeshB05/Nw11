@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { User } from 'firebase/auth';
-import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy } from 'lucide-react';
+import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2 } from 'lucide-react';
 import {
   GlassAppearance,
   RegionalLanguage,
@@ -44,6 +44,7 @@ interface SettingsViewProps {
   onSignOut: () => void;
   onSyncNow?: () => void;
   onRequestNotifications: () => void;
+  onPreviewSplash?: () => void;
 }
 
 export function SettingsView({
@@ -57,6 +58,7 @@ export function SettingsView({
   onSignOut,
   onSyncNow,
   onRequestNotifications,
+  onPreviewSplash,
 }: SettingsViewProps) {
   const [devLogoFailed, setDevLogoFailed] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
@@ -406,7 +408,7 @@ export function SettingsView({
           </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.07]">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
               <Bell size={17} className="text-[var(--accent-hex)]" />
@@ -428,6 +430,43 @@ export function SettingsView({
           >
             {settings.notificationsEnabled ? 'Alerts Active' : 'Enable Alerts'}
           </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
+              <Volume2 size={17} className="text-[var(--accent-hex)]" />
+              <h2>Splash Screen &amp; Intro Music</h2>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Play Dreamly5&apos;s ambient intro soundtrack alongside the startup brand emblem and audio spectrum.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+            {onPreviewSplash && (
+              <button
+                type="button"
+                onClick={onPreviewSplash}
+                className="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-zinc-200 transition-colors whitespace-nowrap"
+              >
+                Preview Intro
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({ splashMusicEnabled: !(settings.splashMusicEnabled ?? true) })
+              }
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                (settings.splashMusicEnabled ?? true)
+                  ? 'bg-[var(--accent-hex)] text-zinc-950'
+                  : 'bg-white/[0.08] text-zinc-200 hover:bg-white/[0.14]'
+              }`}
+            >
+              {(settings.splashMusicEnabled ?? true) ? 'Intro Music: On' : 'Intro Music: Off'}
+            </button>
+          </div>
         </div>
       </section>
 

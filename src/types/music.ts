@@ -152,6 +152,7 @@ export interface UserSettings {
   dolbyAtmosEnabled: boolean;
   spatialAudioEnabled: boolean;
   gaplessEnabled: boolean;
+  splashMusicEnabled?: boolean;
 }
 
 export interface AppNotification {

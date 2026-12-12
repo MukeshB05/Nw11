@@ -6,9 +6,11 @@ export const ART_API_BASE_URL = 'https://itunes.apple.com/search';
 
 export const TV_URL = 'https://tv23.mukeshlive.workers.dev';
 export const TV_BANNER_URL = 'https://mukeshmusic4u.pages.dev/image/dreamly5musictv.png';
+export const INTRO_SOUNDTRACK_URL = 'https://dreamly7.pages.dev/intro/audio.m4a';
 
 export const BRAND_ASSETS = {
   logo: 'https://mukeshmusic4u.pages.dev/image/dreamly5musictv.png',
+  brandMark: '/src/assets/images/dreamly_brand_mark_1797011917052.jpg',
   heroStudio: '/src/assets/images/hero_studio_acoustics_1797011914778.jpg',
   playlistNights: '/src/assets/images/playlist_regional_nights_1797011917737.jpg',
   playlistLossless: '/src/assets/images/playlist_lossless_master_1797011916630.jpg',
@@ -146,4 +148,5 @@ export const DEFAULT_SETTINGS: UserSettings = {
   dolbyAtmosEnabled: false,
   spatialAudioEnabled: false,
   gaplessEnabled: true,
+  splashMusicEnabled: true,
 };
