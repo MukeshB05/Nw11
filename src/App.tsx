@@ -1219,12 +1219,16 @@ export default function App() {
           dolbyEnabled={settings.dolbyEnabled}
           spatialAudioEnabled={settings.spatialAudioEnabled}
           onToggleDolby={() => {
+            audioEngine.unlock();
             const nextVal = !settings.dolbyEnabled;
+            audioEngine.setDolbyEnabled(nextVal);
             handleUpdateSettings({ dolbyEnabled: nextVal });
             showToast(`Dolby Audio ${nextVal ? 'ON' : 'OFF'}`);
           }}
           onToggleSpatialAudio={() => {
+            audioEngine.unlock();
             const nextVal = !settings.spatialAudioEnabled;
+            audioEngine.setSpatialAudioEnabled(nextVal);
             handleUpdateSettings({ spatialAudioEnabled: nextVal });
             showToast(`Spatial Audio Surround ${nextVal ? 'ON' : 'OFF'}`);
           }}
@@ -2568,12 +2572,16 @@ export default function App() {
                 }}
                 onChangeCrossfade={(sec) => handleUpdateSettings({ crossfadeSeconds: sec })}
                 onToggleDolby={() => {
+                  audioEngine.unlock();
                   const nextVal = !settings.dolbyEnabled;
+                  audioEngine.setDolbyEnabled(nextVal);
                   handleUpdateSettings({ dolbyEnabled: nextVal });
                   showToast(`Dolby Audio ${nextVal ? 'ON' : 'OFF'}`);
                 }}
                 onToggleSpatialAudio={() => {
+                  audioEngine.unlock();
                   const nextVal = !settings.spatialAudioEnabled;
+                  audioEngine.setSpatialAudioEnabled(nextVal);
                   handleUpdateSettings({ spatialAudioEnabled: nextVal });
                   showToast(`Spatial Audio Surround ${nextVal ? 'ON' : 'OFF'}`);
                 }}

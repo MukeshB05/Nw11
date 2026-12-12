@@ -151,9 +151,11 @@ export function EqualizerPanel({
           </div>
           {capabilities && (
             <span className="text-xs font-mono-tabular text-zinc-300 px-3 py-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] self-start sm:self-auto">
-              Output: {capabilities.surroundHardwareDetected
-                ? `${capabilities.activeChannelCount}.1 / ${capabilities.maxChannelCount}ch Surround`
-                : '2.0 Stereo / Binaural'}
+              {spatialAudioEnabled
+                ? `Spatial Active · ${audioEngine.getProcessingStatus().spatialEngineLabel}`
+                : capabilities.surroundHardwareDetected
+                  ? `${capabilities.activeChannelCount}.1 / ${capabilities.maxChannelCount}ch Ready`
+                  : '2.0 Stereo Reference'}
             </span>
           )}
         </div>
