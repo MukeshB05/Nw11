@@ -171,6 +171,11 @@ class StudioAudioEngine {
       }
       this.deckA.muted = this.volume * this.sleepRatio === 0;
       this.deckB.muted = this.volume * this.sleepRatio === 0;
+      this.ctx.addEventListener('statechange', () => {
+        if (this.ctx?.state === 'running') {
+          this.applyVolumeToOutputs();
+        }
+      });
       this.isGraphConnected = true;
     } catch {
       // Fallback gracefully to direct HTML5 audio if Web Audio graph is restricted
@@ -203,8 +208,12 @@ class StudioAudioEngine {
 
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
-      if (this.ctx.state === 'running') {
-        this.masterGain.gain.setTargetAtTime(gainVal, now, 0.015);
+      if (isMuted) {
+        this.masterGain.gain.setValueAtTime(0, now);
+        this.masterGain.gain.value = 0;
+      } else if (this.ctx.state === 'running') {
+        this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+        this.masterGain.gain.linearRampToValueAtTime(gainVal, now + 0.02);
       } else {
         this.masterGain.gain.setValueAtTime(gainVal, now);
         this.masterGain.gain.value = gainVal;
@@ -225,15 +234,17 @@ class StudioAudioEngine {
       await this.ctx.resume().catch(() => {});
     }
 
-    const outgoingDeck = this.activeDeck === 'A' ? this.deckA : this.deckB;
+    const prevActiveDeck = this.activeDeck;
+    const outgoingDeck = prevActiveDeck === 'A' ? this.deckA : this.deckB;
     const incomingId: 'A' | 'B' = withCrossfade
-      ? this.activeDeck === 'A'
+      ? prevActiveDeck === 'A'
         ? 'B'
         : 'A'
-      : this.activeDeck;
+      : prevActiveDeck;
     const incomingDeck = incomingId === 'A' ? this.deckA : this.deckB;
     const incomingGain = incomingId === 'A' ? this.gainA : this.gainB;
-    const outgoingGain = this.activeDeck === 'A' ? this.gainA : this.gainB;
+    const otherGain = incomingId === 'A' ? this.gainB : this.gainA;
+    const outgoingGain = prevActiveDeck === 'A' ? this.gainA : this.gainB;
 
     this.crossfadeTriggered = false;
 
@@ -250,9 +261,9 @@ class StudioAudioEngine {
 
     this.applyVolumeToOutputs();
 
-    if (this.ctx && incomingGain && outgoingGain) {
+    if (this.ctx && incomingGain && otherGain && outgoingGain) {
       const now = this.ctx.currentTime;
-      if (withCrossfade && this.crossfadeSeconds > 0 && !outgoingDeck.paused) {
+      if (withCrossfade && this.crossfadeSeconds > 0 && incomingId !== prevActiveDeck && !outgoingDeck.paused) {
         incomingGain.gain.cancelScheduledValues(now);
         incomingGain.gain.setValueAtTime(0.001, now);
         incomingGain.gain.linearRampToValueAtTime(1, now + this.crossfadeSeconds);
@@ -270,8 +281,10 @@ class StudioAudioEngine {
       } else {
         incomingGain.gain.cancelScheduledValues(now);
         incomingGain.gain.setValueAtTime(1, now);
-        outgoingGain.gain.cancelScheduledValues(now);
-        outgoingGain.gain.setValueAtTime(0, now);
+        incomingGain.gain.value = 1;
+        otherGain.gain.cancelScheduledValues(now);
+        otherGain.gain.setValueAtTime(0, now);
+        otherGain.gain.value = 0;
       }
     }
 
@@ -288,9 +301,20 @@ class StudioAudioEngine {
       await this.ctx.resume().catch(() => {});
     }
     const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
+    const activeGain = this.activeDeck === 'A' ? this.gainA : this.gainB;
+    const otherGain = this.activeDeck === 'A' ? this.gainB : this.gainA;
     const playTarget = typeof shouldPlay === 'boolean' ? shouldPlay : deck.paused;
     if (playTarget) {
       if (deck.src) {
+        if (this.ctx && activeGain && otherGain) {
+          const now = this.ctx.currentTime;
+          activeGain.gain.cancelScheduledValues(now);
+          activeGain.gain.setValueAtTime(1, now);
+          activeGain.gain.value = 1;
+          otherGain.gain.cancelScheduledValues(now);
+          otherGain.gain.setValueAtTime(0, now);
+          otherGain.gain.value = 0;
+        }
         await deck.play();
         if (this.ctx && this.ctx.state === 'suspended') {
           await this.ctx.resume().catch(() => {});
@@ -314,7 +338,8 @@ class StudioAudioEngine {
   }
 
   public setVolume(vol: number) {
-    this.volume = Math.max(0, Math.min(1, vol));
+    const safeVol = Number.isFinite(vol) ? vol : 1;
+    this.volume = Math.max(0, Math.min(1, safeVol));
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -345,21 +370,6 @@ class StudioAudioEngine {
     if (this.preampNode && this.ctx) {
       this.preampNode.gain.setTargetAtTime(Math.pow(10, this.preampDb / 20), this.ctx.currentTime, 0.03);
     }
-  }
-
-  public async setOutputDevice(deviceId: string): Promise<boolean> {
-    try {
-      const a = this.deckA as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
-      const b = this.deckB as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
-      if (typeof a.setSinkId === 'function' && typeof b.setSinkId === 'function') {
-        await a.setSinkId(deviceId);
-        await b.setSinkId(deviceId);
-        return true;
-      }
-    } catch {
-      return false;
-    }
-    return false;
   }
 
   public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {

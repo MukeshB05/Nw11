@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Plus, ListMusic } from 'lucide-react';
 import { Track, UserPlaylist } from '../types/music';
 import { ArtworkImage } from './ArtworkImage';
+import { PlaylistArtwork } from './PlaylistArtwork';
 
 interface PlaylistPickerModalProps {
   track: Track | null;
@@ -106,8 +107,16 @@ export function PlaylistPickerModal({
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-lg bg-white/[0.06] flex items-center justify-center text-zinc-400 shrink-0 overflow-hidden">
-                    {pl.coverUrl ? (
-                      <ArtworkImage src={pl.coverUrl} alt={pl.name} className="w-full h-full" />
+                    {pl.coverUrl || pl.customCoverDataUrl || pl.tracks.length > 0 ? (
+                      <PlaylistArtwork
+                        name={pl.name}
+                        coverUrl={pl.coverUrl}
+                        customCoverDataUrl={pl.customCoverDataUrl}
+                        coverMode={pl.coverMode}
+                        tracks={pl.tracks}
+                        className="w-full h-full"
+                        iconSize={15}
+                      />
                     ) : (
                       <ListMusic size={16} />
                     )}

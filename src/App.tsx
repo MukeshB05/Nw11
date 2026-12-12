@@ -15,10 +15,12 @@ import {
   Search,
   Globe,
   Check,
+  Loader2,
 } from 'lucide-react';
 import {
   AlbumSummary,
   AppNotification,
+  DownloadStat,
   LyricsData,
   RegionalLanguage,
   SectionId,
@@ -51,12 +53,14 @@ import {
   toggleCloudFavorite,
 } from './lib/firebase';
 import {
+  enrichTrackMetadataForDownload,
   ensureTrackStreamable,
   fetchAlbumTracks,
   fetchDynamicArtwork,
   fetchHomeFeed,
   fetchNewReleases,
   fetchPlaylistTracks,
+  fetchRegionalPlaylistsPage,
   fetchSmartRecommendations,
   fetchSongById,
   fetchTrackLyrics,
@@ -73,6 +77,7 @@ import {
   removeOfflineTrack,
   saveTrackOffline,
 } from './lib/offlineStorage';
+import { formatBrandedTrackTitle } from './lib/mp3Exporter';
 import { audioEngine } from './lib/audioEngine';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SlidingMenu } from './components/SlidingMenu';
@@ -86,12 +91,16 @@ import { SpotifyImportView } from './components/SpotifyImportView';
 import { SettingsView } from './components/SettingsView';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { CollectionDetailModal } from './components/CollectionDetailModal';
+import { DownloadStatusPanel } from './components/DownloadStatusPanel';
+import { CreatePlaylistModal, CreatePlaylistPayload } from './components/CreatePlaylistModal';
+import { PlaylistArtwork } from './components/PlaylistArtwork';
 
 const STORAGE_KEYS = {
   settings: 'dreamly5_settings_v1',
   favorites: 'dreamly5_favorites_v1',
   recents: 'dreamly5_recents_v1',
   playlists: 'dreamly5_playlists_v1',
+  playlistMeta: 'dreamly5_playlist_meta_v1',
   notifications: 'dreamly5_notifications_v1',
 };
 
@@ -133,6 +142,7 @@ export default function App() {
   );
   const [offlineRecords, setOfflineRecords] = useState<OfflineRecord[]>([]);
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
+  const [downloadStat, setDownloadStat] = useState<DownloadStat | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
     readLocalJson(STORAGE_KEYS.notifications, [])
   );
@@ -168,10 +178,34 @@ export default function App() {
   const [collectionTracks, setCollectionTracks] = useState<Track[]>([]);
   const [collectionLoading, setCollectionLoading] = useState(false);
 
-  // Playlist Picker & Creation
+  // Playlist Picker, Regional Filter & Creation
   const [pickerTrack, setPickerTrack] = useState<Track | null>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
-  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [playlistLanguage, setPlaylistLanguage] = useState<RegionalLanguage | 'all'>('all');
+  const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false);
+  const [regionalPlaylists, setRegionalPlaylists] = useState<AlbumSummary[]>([]);
+  const [regionalPlaylistsTotal, setRegionalPlaylistsTotal] = useState(0);
+  const [regionalPlaylistsPage, setRegionalPlaylistsPage] = useState(1);
+  const [regionalPlaylistsHasMore, setRegionalPlaylistsHasMore] = useState(false);
+  const [regionalPlaylistsLoading, setRegionalPlaylistsLoading] = useState(false);
+  const [regionalPlaylistsLoadingMore, setRegionalPlaylistsLoadingMore] = useState(false);
+  const [loadingAllRegional, setLoadingAllRegional] = useState(false);
+  const [regionalPlaylistSearch, setRegionalPlaylistSearch] = useState('');
+  const [regionalPlaylistQuery, setRegionalPlaylistQuery] = useState('');
+  const [savingCuratedId, setSavingCuratedId] = useState<string | null>(null);
+  const regionalLoadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const stopLoadAllRef = useRef(false);
+  const regionalFetchVersionRef = useRef(0);
+  const [playlistMeta, setPlaylistMeta] = useState<
+    Record<
+      string,
+      {
+        customCoverDataUrl?: string;
+        coverMode?: 'auto-collage' | 'single' | 'custom';
+        language?: RegionalLanguage | 'all';
+      }
+    >
+  >(() => readLocalJson(STORAGE_KEYS.playlistMeta, {}));
 
   // Playback State
   const [queue, setQueue] = useState<Track[]>([]);
@@ -180,7 +214,9 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('dreamly5_volume_v2'));
+    const raw = localStorage.getItem('dreamly5_volume_v3');
+    if (raw === null || raw.trim() === '') return 1;
+    const saved = Number(raw);
     return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 1;
   });
   const [shuffle, setShuffle] = useState(false);
@@ -188,7 +224,7 @@ export default function App() {
 
   useEffect(() => {
     audioEngine.setVolume(volume);
-    localStorage.setItem('dreamly5_volume_v2', String(volume));
+    localStorage.setItem('dreamly5_volume_v3', String(volume));
   }, [volume]);
 
   // Lyrics State
@@ -225,6 +261,15 @@ export default function App() {
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Sync browser tab title with currently playing track and Dreamly5 website name
+  useEffect(() => {
+    if (currentTrack?.title) {
+      document.title = formatBrandedTrackTitle(currentTrack.title);
+    } else {
+      document.title = 'Dreamly5 Music — Lossless Audio, Synced Lyrics & Live TV';
+    }
+  }, [currentTrack?.title]);
 
   // Apply dynamic theme accent & glass appearance CSS variables
   useEffect(() => {
@@ -267,6 +312,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.notifications, JSON.stringify(notifications));
   }, [notifications]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.playlistMeta, JSON.stringify(playlistMeta));
+    } catch {
+      // ignore storage quota overflow
+    }
+  }, [playlistMeta]);
 
   // Initialize Firebase connection check & Auth subscription
   useEffect(() => {
@@ -370,6 +423,154 @@ export default function App() {
       active = false;
     };
   }, [selectedLang]);
+
+  // Load Regional Playlists (Page 1) when Playlists section, language, or playlist search query changes
+  useEffect(() => {
+    if (activeSection !== 'playlists') return;
+    let active = true;
+    stopLoadAllRef.current = true;
+    setLoadingAllRegional(false);
+    const version = ++regionalFetchVersionRef.current;
+
+    const loadInitialPlaylists = async () => {
+      setRegionalPlaylistsLoading(true);
+      const res = await fetchRegionalPlaylistsPage(playlistLanguage, 1, regionalPlaylistQuery);
+      if (!active || regionalFetchVersionRef.current !== version) return;
+      setRegionalPlaylists(res.playlists);
+      setRegionalPlaylistsTotal(res.total);
+      setRegionalPlaylistsPage(1);
+      setRegionalPlaylistsHasMore(res.hasMore);
+      setRegionalPlaylistsLoading(false);
+    };
+
+    loadInitialPlaylists();
+    return () => {
+      active = false;
+      stopLoadAllRef.current = true;
+    };
+  }, [activeSection, playlistLanguage, regionalPlaylistQuery]);
+
+  const handleLoadMoreRegionalPlaylists = useCallback(async () => {
+    if (regionalPlaylistsLoading || regionalPlaylistsLoadingMore || !regionalPlaylistsHasMore) return;
+    const version = regionalFetchVersionRef.current;
+    const nextPage = regionalPlaylistsPage + 1;
+    setRegionalPlaylistsLoadingMore(true);
+    try {
+      const res = await fetchRegionalPlaylistsPage(playlistLanguage, nextPage, regionalPlaylistQuery);
+      if (regionalFetchVersionRef.current !== version) return;
+      setRegionalPlaylists((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const added = res.playlists.filter((p) => !seen.has(p.id));
+        return [...prev, ...added];
+      });
+      if (res.total > 0) setRegionalPlaylistsTotal(res.total);
+      setRegionalPlaylistsPage(nextPage);
+      setRegionalPlaylistsHasMore(res.hasMore && res.playlists.length > 0);
+    } finally {
+      setRegionalPlaylistsLoadingMore(false);
+    }
+  }, [
+    regionalPlaylistsLoading,
+    regionalPlaylistsLoadingMore,
+    regionalPlaylistsHasMore,
+    regionalPlaylistsPage,
+    playlistLanguage,
+    regionalPlaylistQuery,
+  ]);
+
+  const handleLoadAllRegionalPlaylists = useCallback(async () => {
+    if (loadingAllRegional) {
+      stopLoadAllRef.current = true;
+      setLoadingAllRegional(false);
+      return;
+    }
+    if (!regionalPlaylistsHasMore) return;
+
+    const version = regionalFetchVersionRef.current;
+    stopLoadAllRef.current = false;
+    setLoadingAllRegional(true);
+    let nextPage = regionalPlaylistsPage + 1;
+    const seenIds = new Set(regionalPlaylists.map((p) => p.id));
+    let emptyStreak = 0;
+
+    try {
+      while (!stopLoadAllRef.current && regionalFetchVersionRef.current === version) {
+        const res = await fetchRegionalPlaylistsPage(playlistLanguage, nextPage, regionalPlaylistQuery);
+        if (stopLoadAllRef.current || regionalFetchVersionRef.current !== version) break;
+        if (res.playlists.length === 0) {
+          setRegionalPlaylistsHasMore(false);
+          break;
+        }
+        const added: AlbumSummary[] = [];
+        for (const item of res.playlists) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            added.push(item);
+          }
+        }
+        if (added.length > 0) {
+          emptyStreak = 0;
+          setRegionalPlaylists((prev) => {
+            const prevIds = new Set(prev.map((p) => p.id));
+            return [...prev, ...added.filter((p) => !prevIds.has(p.id))];
+          });
+        } else {
+          emptyStreak += 1;
+        }
+        if (res.total > 0) setRegionalPlaylistsTotal(res.total);
+        setRegionalPlaylistsPage(nextPage);
+        setRegionalPlaylistsHasMore(res.hasMore);
+        if (!res.hasMore || emptyStreak >= 2) {
+          setRegionalPlaylistsHasMore(false);
+          break;
+        }
+        nextPage += 1;
+      }
+    } finally {
+      setLoadingAllRegional(false);
+    }
+  }, [
+    loadingAllRegional,
+    regionalPlaylistsHasMore,
+    regionalPlaylistsPage,
+    regionalPlaylists,
+    playlistLanguage,
+    regionalPlaylistQuery,
+  ]);
+
+  // Infinite scroll trigger for regional playlists grid
+  useEffect(() => {
+    if (
+      activeSection !== 'playlists' ||
+      selectedPlaylistId ||
+      !regionalPlaylistsHasMore ||
+      regionalPlaylistsLoading ||
+      regionalPlaylistsLoadingMore ||
+      loadingAllRegional
+    ) {
+      return;
+    }
+    const sentinel = regionalLoadMoreSentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          handleLoadMoreRegionalPlaylists();
+        }
+      },
+      { rootMargin: '320px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    activeSection,
+    selectedPlaylistId,
+    regionalPlaylistsHasMore,
+    regionalPlaylistsLoading,
+    regionalPlaylistsLoadingMore,
+    loadingAllRegional,
+    handleLoadMoreRegionalPlaylists,
+  ]);
 
   // Play track core function
   const playTrack = useCallback(
@@ -552,19 +753,58 @@ export default function App() {
     async (rawTrack: Track) => {
       if (downloadingIds.has(rawTrack.id)) return;
       setDownloadingIds((prev) => new Set(prev).add(rawTrack.id));
-      showToast(`Preparing "${rawTrack.title}.mp3" with cover art...`);
+      setDownloadStat({
+        trackId: rawTrack.id,
+        track: rawTrack,
+        phase: 'fetching',
+        loadedBytes: 0,
+        totalBytes: 0,
+        fileSizeBits: 0,
+        speedBps: 0,
+        downloadTimeSec: null,
+        remainingTimeSec: null,
+        progressPct: 0,
+        elapsedSec: 0,
+        hasCover: Boolean(rawTrack.artwork),
+      });
       try {
-        const track = await ensureTrackStreamable(rawTrack);
+        const track = await enrichTrackMetadataForDownload(rawTrack);
+        setDownloadStat((prev) =>
+          prev && prev.trackId === rawTrack.id
+            ? { ...prev, track, hasCover: Boolean(track.artwork) }
+            : prev
+        );
         const alreadyOffline = offlineIds.has(track.id);
-        await saveTrackOffline(track, settings.streamingQuality, true);
+        await saveTrackOffline(track, settings.streamingQuality, true, setDownloadStat);
         await refreshOfflineTracks();
+        const brandedTitle = formatBrandedTrackTitle(track.title);
         showToast(
           alreadyOffline
-            ? `Saved "${track.title}.mp3" with cover art`
-            : `"${track.title}.mp3" saved with cover art & offline cache`
+            ? `Saved "${brandedTitle}.mp3" with full metadata & cover art`
+            : `"${brandedTitle}.mp3" saved with full metadata & offline cache`
         );
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Download failed');
+        const msg = err instanceof Error ? err.message : 'Download failed';
+        setDownloadStat((prev) =>
+          prev
+            ? { ...prev, phase: 'error', errorMessage: msg }
+            : {
+                trackId: rawTrack.id,
+                track: rawTrack,
+                phase: 'error',
+                loadedBytes: 0,
+                totalBytes: 0,
+                fileSizeBits: 0,
+                speedBps: 0,
+                downloadTimeSec: null,
+                remainingTimeSec: null,
+                progressPct: 0,
+                elapsedSec: 0,
+                hasCover: false,
+                errorMessage: msg,
+              }
+        );
+        showToast(msg);
       } finally {
         setDownloadingIds((prev) => {
           const next = new Set(prev);
@@ -622,22 +862,81 @@ export default function App() {
     showToast(`Added to "${target.name}"`);
   };
 
-  const handleCreatePlaylist = async (name: string, initialTrack?: Track) => {
+  const handleCreatePlaylist = async (
+    nameOrPayload: string | CreatePlaylistPayload,
+    initialTrack?: Track
+  ) => {
+    const id = `pl_${Date.now()}`;
+    const isPayload = typeof nameOrPayload !== 'string';
+    const name = isPayload ? nameOrPayload.name : nameOrPayload;
+    const tracks = isPayload ? nameOrPayload.tracks : initialTrack ? [initialTrack] : [];
+    const description = isPayload ? nameOrPayload.description : 'Personal collection';
+    const coverUrl =
+      (isPayload ? nameOrPayload.coverUrl : initialTrack?.artwork) || BRAND_ASSETS.playlistNights;
+    const coverMode = isPayload ? nameOrPayload.coverMode : 'auto-collage';
+    const customCoverDataUrl = isPayload ? nameOrPayload.customCoverDataUrl : undefined;
+    const language = isPayload ? nameOrPayload.language : playlistLanguage;
+
     const newPl: UserPlaylist = {
-      id: `pl_${Date.now()}`,
+      id,
       name,
-      description: 'Personal collection',
-      coverUrl: initialTrack?.artwork || BRAND_ASSETS.playlistNights,
+      description,
+      coverUrl,
+      customCoverDataUrl,
+      coverMode,
+      language,
       source: 'custom',
-      songCount: initialTrack ? 1 : 0,
-      tracks: initialTrack ? [initialTrack] : [],
+      songCount: tracks.length,
+      tracks,
       updatedAt: Date.now(),
     };
+
+    setPlaylistMeta((prev) => ({
+      ...prev,
+      [id]: {
+        customCoverDataUrl,
+        coverMode,
+        language,
+      },
+    }));
     setPlaylists((prev) => [newPl, ...prev]);
     if (user) {
       await createCloudPlaylist(user.uid, newPl);
     }
-    showToast(`Created playlist "${name}"`);
+    showToast(`Created playlist "${name}" (${tracks.length} tracks)`);
+  };
+
+  const handleSaveCuratedPlaylist = async (summary: AlbumSummary) => {
+    if (savingCuratedId) return;
+    setSavingCuratedId(summary.id);
+    try {
+      const res = await fetchPlaylistTracks(summary.id);
+      const id = `pl_curated_${Date.now()}`;
+      const langTag = (summary.language?.toLowerCase() || playlistLanguage) as RegionalLanguage | 'all';
+      const newPl: UserPlaylist = {
+        id,
+        name: summary.name,
+        description: summary.subtitle || 'Saved regional playlist',
+        coverUrl: summary.artwork || res.tracks[0]?.artwork || BRAND_ASSETS.playlistNights,
+        coverMode: 'auto-collage',
+        language: langTag,
+        source: 'saved',
+        songCount: res.tracks.length,
+        tracks: res.tracks,
+        updatedAt: Date.now(),
+      };
+      setPlaylistMeta((prev) => ({
+        ...prev,
+        [id]: { coverMode: 'auto-collage', language: langTag },
+      }));
+      setPlaylists((prev) => [newPl, ...prev]);
+      if (user) {
+        await createCloudPlaylist(user.uid, newPl);
+      }
+      showToast(`Saved "${summary.name}" to Your Playlists`);
+    } finally {
+      setSavingCuratedId(null);
+    }
   };
 
   const handleSaveImportedPlaylist = async (pl: UserPlaylist) => {
@@ -675,9 +974,9 @@ export default function App() {
     setMenuOpen(false);
     setSearching(true);
     const [songs, albums, pls] = await Promise.all([
-      searchSongs(searchQuery, 18),
-      searchAlbums(searchQuery, 10),
-      searchPlaylists(searchQuery, 10),
+      searchSongs(searchQuery, 30),
+      searchAlbums(searchQuery, 20),
+      searchPlaylists(searchQuery, 40),
     ]);
     setSearchResults({ songs, albums, playlists: pls });
     setSearching(false);
@@ -701,7 +1000,31 @@ export default function App() {
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
 
-  const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
+  const enrichedPlaylists = useMemo(
+    () =>
+      playlists.map((pl) => {
+        const meta = playlistMeta[pl.id];
+        return meta
+          ? {
+              ...pl,
+              customCoverDataUrl: pl.customCoverDataUrl || meta.customCoverDataUrl,
+              coverMode: pl.coverMode || meta.coverMode,
+              language: pl.language || meta.language,
+            }
+          : pl;
+      }),
+    [playlists, playlistMeta]
+  );
+
+  const selectedPlaylist = enrichedPlaylists.find((p) => p.id === selectedPlaylistId) || null;
+
+  const filteredUserPlaylists = useMemo(() => {
+    if (playlistLanguage === 'all') return enrichedPlaylists;
+    return enrichedPlaylists.filter((pl) => {
+      if (pl.language === playlistLanguage) return true;
+      return pl.tracks.some((t) => t.language?.toLowerCase() === playlistLanguage);
+    });
+  }, [enrichedPlaylists, playlistLanguage]);
 
   return (
     <ErrorBoundary>
@@ -712,6 +1035,12 @@ export default function App() {
           onClose={() => setMenuOpen(false)}
           activeSection={activeSection}
           onSelectSection={(sec) => setActiveSection(sec)}
+          playlistLanguage={playlistLanguage}
+          onSelectPlaylistLanguage={(lang) => {
+            setPlaylistLanguage(lang);
+            setSelectedPlaylistId(null);
+          }}
+          onOpenCreatePlaylist={() => setCreatePlaylistOpen(true)}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSearchSubmit={handleSearch}
@@ -1084,9 +1413,22 @@ export default function App() {
                 {/* Top Playlists */}
                 {homeData.playlists.length > 0 && (
                   <section className="space-y-4">
-                    <h2 className="font-display text-xl font-bold text-white">Featured Playlists</h2>
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display text-xl font-bold text-white">Featured Playlists</h2>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlaylistLanguage('all');
+                          setActiveSection('playlists');
+                        }}
+                        className="text-xs font-medium text-zinc-400 hover:text-white inline-flex items-center gap-1"
+                      >
+                        <span>Browse All</span>
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-                      {homeData.playlists.slice(0, 6).map((pl) => (
+                      {homeData.playlists.map((pl) => (
                         <button
                           key={pl.id}
                           type="button"
@@ -1301,6 +1643,26 @@ export default function App() {
                         </div>
                       </section>
                     )}
+
+                    {searchResults.playlists.length > 0 && (
+                      <section className="space-y-3">
+                        <h2 className="font-display text-xl font-bold text-white">Playlists</h2>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+                          {searchResults.playlists.map((pl) => (
+                            <button
+                              key={pl.id}
+                              type="button"
+                              onClick={() => handleOpenSummary(pl)}
+                              className="glass-panel rounded-2xl p-3 text-left hover:bg-white/[0.06] space-y-2"
+                            >
+                              <ArtworkImage src={pl.artwork} alt={pl.name} className="w-full aspect-square rounded-xl" />
+                              <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                              <p className="text-xs text-zinc-400 truncate">{pl.subtitle}</p>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
                   </div>
                 ) : (
                   <section className="space-y-4">
@@ -1427,53 +1789,82 @@ export default function App() {
               </div>
             )}
 
-            {/* PLAYLISTS (Cloud Synced) */}
+            {/* PLAYLISTS (Regional Languages + All-in-1 Create Playlist + Cloud Synced) */}
             {activeSection === 'playlists' && (
               <div className="space-y-8 max-w-6xl mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                   <div>
-                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">Playlists</h1>
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                      Playlists
+                      {playlistLanguage !== 'all' && (
+                        <span className="text-[var(--accent-hex)] capitalize">
+                          {' '}
+                          · {playlistLanguage}
+                        </span>
+                      )}
+                    </h1>
                     <p className="text-sm text-zinc-400 mt-1">
                       {user
-                        ? 'Synced automatically across your signed-in devices.'
-                        : 'Sign in under Settings to sync playlists to the cloud.'}
+                        ? 'Browse Tamil, Malayalam, Hindi, English, Telugu & Kannada playlists or build custom multi-cover playlists.'
+                        : 'Browse regional playlists or create custom multi-cover playlists (sign in under Settings to sync).'}
                     </p>
                   </div>
 
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!newPlaylistName.trim()) return;
-                      handleCreatePlaylist(newPlaylistName.trim());
-                      setNewPlaylistName('');
-                    }}
-                    className="flex gap-2"
+                  <button
+                    type="button"
+                    onClick={() => setCreatePlaylistOpen(true)}
+                    className="inline-flex items-center gap-2 px-5 h-11 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90 whitespace-nowrap shrink-0 self-start sm:self-auto"
                   >
-                    <input
-                      type="text"
-                      value={newPlaylistName}
-                      onChange={(e) => setNewPlaylistName(e.target.value)}
-                      placeholder="New playlist name..."
-                      className="h-10 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
-                    />
-                    <button
-                      type="submit"
-                      className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90 whitespace-nowrap"
-                    >
-                      <Plus size={15} />
-                      <span>Create</span>
-                    </button>
-                  </form>
+                    <Plus size={16} />
+                    <span>Create Playlist</span>
+                  </button>
                 </div>
+
+                {/* Regional Language Tabs */}
+                {!selectedPlaylist && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPlaylistLanguage('all')}
+                      className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                        playlistLanguage === 'all'
+                          ? 'bg-[var(--accent-hex)] text-zinc-950'
+                          : 'bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1] border border-white/[0.07]'
+                      }`}
+                    >
+                      All Languages
+                    </button>
+                    {REGIONAL_LANGUAGES.map((lang) => {
+                      const active = playlistLanguage === lang.id;
+                      return (
+                        <button
+                          key={lang.id}
+                          type="button"
+                          onClick={() => setPlaylistLanguage(lang.id)}
+                          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[var(--accent-hex)] text-zinc-950'
+                              : 'bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1] border border-white/[0.07]'
+                          }`}
+                        >
+                          {lang.label} · {lang.native}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {selectedPlaylist ? (
                   <div className="space-y-4">
                     <div className="flex items-center justify-between gap-4 glass-panel rounded-2xl p-5">
                       <div className="flex items-center gap-4 min-w-0">
-                        <ArtworkImage
-                          src={selectedPlaylist.coverUrl}
-                          alt={selectedPlaylist.name}
-                          className="w-16 h-16 rounded-xl shrink-0"
+                        <PlaylistArtwork
+                          name={selectedPlaylist.name}
+                          coverUrl={selectedPlaylist.coverUrl}
+                          customCoverDataUrl={selectedPlaylist.customCoverDataUrl}
+                          coverMode={selectedPlaylist.coverMode}
+                          tracks={selectedPlaylist.tracks}
+                          className="w-20 h-20 rounded-xl shrink-0"
                         />
                         <div className="min-w-0">
                           <h2 className="font-display text-xl font-bold text-white truncate">
@@ -1481,7 +1872,15 @@ export default function App() {
                           </h2>
                           <p className="text-xs text-zinc-400">
                             {selectedPlaylist.tracks.length} tracks · {selectedPlaylist.source}
+                            {selectedPlaylist.language && selectedPlaylist.language !== 'all'
+                              ? ` · ${selectedPlaylist.language}`
+                              : ''}
                           </p>
+                          {selectedPlaylist.description && (
+                            <p className="text-xs text-zinc-500 truncate mt-1">
+                              {selectedPlaylist.description}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -1556,51 +1955,239 @@ export default function App() {
                       )}
                     </div>
                   </div>
-                ) : playlists.length === 0 ? (
-                  <div className="glass-panel rounded-2xl p-10 text-center space-y-3">
-                    <Disc3 size={36} className="mx-auto text-zinc-500" />
-                    <p className="text-base font-medium text-white">No playlists yet</p>
-                    <p className="text-xs text-zinc-400 max-w-sm mx-auto">
-                      Create a custom playlist above or import one from Spotify.
-                    </p>
-                  </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {playlists.map((pl) => (
-                      <div
-                        key={pl.id}
-                        className="glass-panel rounded-2xl p-4 flex items-center justify-between gap-3 hover:bg-white/[0.06] transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setSelectedPlaylistId(pl.id)}
-                          className="flex items-center gap-3.5 min-w-0 flex-1 text-left"
-                        >
-                          <ArtworkImage
-                            src={pl.coverUrl || pl.tracks[0]?.artwork || BRAND_ASSETS.playlistNights}
-                            alt={pl.name}
-                            className="w-14 h-14 rounded-xl shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
-                            <p className="text-xs text-zinc-400 font-mono-tabular mt-0.5">
-                              {pl.tracks.length} tracks
-                            </p>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            setPlaylists((prev) => prev.filter((x) => x.id !== pl.id));
-                            if (user) await deleteCloudPlaylist(user.uid, pl.id);
-                          }}
-                          className="p-2 rounded-lg text-zinc-500 hover:text-rose-400"
-                          aria-label={`Delete ${pl.name}`}
-                        >
-                          <Trash2 size={16} />
-                        </button>
+                  <div className="space-y-8">
+                    {/* User Created & Saved Playlists */}
+                    <section className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h2 className="font-display text-lg font-bold text-white">
+                          Your Playlists ({filteredUserPlaylists.length})
+                        </h2>
                       </div>
-                    ))}
+
+                      {filteredUserPlaylists.length === 0 ? (
+                        <div className="glass-panel rounded-2xl p-8 text-center space-y-3">
+                          <Disc3 size={34} className="mx-auto text-zinc-500" />
+                          <p className="text-base font-medium text-white">
+                            {playlistLanguage === 'all'
+                              ? 'No custom playlists yet'
+                              : `No saved ${playlistLanguage} playlists yet`}
+                          </p>
+                          <p className="text-xs text-zinc-400 max-w-md mx-auto">
+                            Click Create Playlist to build one with custom cover art, 4-in-1 collages, and automatic songs, albums &amp; artists.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setCreatePlaylistOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90"
+                          >
+                            <Plus size={14} />
+                            <span>Create Playlist</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                          {filteredUserPlaylists.map((pl) => (
+                            <div
+                              key={pl.id}
+                              className="glass-panel rounded-2xl p-4 flex items-center justify-between gap-3 hover:bg-white/[0.06] transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setSelectedPlaylistId(pl.id)}
+                                className="flex items-center gap-3.5 min-w-0 flex-1 text-left"
+                              >
+                                <PlaylistArtwork
+                                  name={pl.name}
+                                  coverUrl={pl.coverUrl}
+                                  customCoverDataUrl={pl.customCoverDataUrl}
+                                  coverMode={pl.coverMode}
+                                  tracks={pl.tracks}
+                                  className="w-16 h-16 rounded-xl shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                                  <p className="text-xs text-zinc-400 font-mono-tabular mt-0.5">
+                                    {pl.tracks.length} tracks
+                                    {pl.language && pl.language !== 'all' ? ` · ${pl.language}` : ''}
+                                  </p>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setPlaylists((prev) => prev.filter((x) => x.id !== pl.id));
+                                  if (user) await deleteCloudPlaylist(user.uid, pl.id);
+                                }}
+                                className="p-2 rounded-lg text-zinc-500 hover:text-rose-400"
+                                aria-label={`Delete ${pl.name}`}
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Browse All Regional Playlists (Paginated API — No Limits) */}
+                    <section className="space-y-4">
+                      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+                        <div>
+                          <h2 className="font-display text-lg font-bold text-white capitalize">
+                            {playlistLanguage === 'all'
+                              ? 'Browse All Regional Playlists'
+                              : `Browse All ${playlistLanguage} Playlists`}
+                          </h2>
+                          <p className="text-xs text-zinc-400 font-mono-tabular">
+                            Loaded {regionalPlaylists.length.toLocaleString()}
+                            {regionalPlaylistsTotal > regionalPlaylists.length
+                              ? ` of ${regionalPlaylistsTotal.toLocaleString()}+ playlists from API`
+                              : ' playlists from API'}
+                            {regionalPlaylistQuery ? ` · Matching "${regionalPlaylistQuery}"` : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              setRegionalPlaylistQuery(regionalPlaylistSearch.trim());
+                            }}
+                            className="flex items-center gap-1.5"
+                          >
+                            <div className="relative">
+                              <Search
+                                size={14}
+                                className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
+                              />
+                              <input
+                                type="search"
+                                value={regionalPlaylistSearch}
+                                onChange={(e) => {
+                                  setRegionalPlaylistSearch(e.target.value);
+                                  if (!e.target.value.trim() && regionalPlaylistQuery) {
+                                    setRegionalPlaylistQuery('');
+                                  }
+                                }}
+                                placeholder="Search all playlists..."
+                                className="h-9 w-48 sm:w-56 pl-8 pr-3 rounded-xl bg-white/[0.05] border border-white/[0.1] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
+                              />
+                            </div>
+                            <button
+                              type="submit"
+                              className="h-9 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-zinc-100 whitespace-nowrap"
+                            >
+                              Search
+                            </button>
+                          </form>
+
+                          {regionalPlaylistsHasMore && (
+                            <button
+                              type="button"
+                              onClick={handleLoadAllRegionalPlaylists}
+                              className={`h-9 px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
+                                loadingAllRegional
+                                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
+                                  : 'bg-[rgba(var(--accent-rgb),0.15)] text-[var(--accent-hex)] hover:bg-[rgba(var(--accent-rgb),0.25)] border border-[rgba(var(--accent-rgb),0.3)]'
+                              }`}
+                            >
+                              {loadingAllRegional && <Loader2 size={13} className="animate-spin" />}
+                              <span>{loadingAllRegional ? 'Stop Loading All' : 'Load All Playlists'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {regionalPlaylistsLoading ? (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                          {Array.from({ length: 12 }).map((_, idx) => (
+                            <div key={idx} className="aspect-square rounded-2xl bg-white/[0.04] animate-pulse" />
+                          ))}
+                        </div>
+                      ) : regionalPlaylists.length === 0 ? (
+                        <div className="glass-panel rounded-2xl p-8 text-center space-y-2">
+                          <p className="text-sm font-medium text-white">No playlists found</p>
+                          <p className="text-xs text-zinc-400">
+                            Try clearing your playlist search filter or switching language.
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                            {regionalPlaylists.map((pl) => {
+                              const saving = savingCuratedId === pl.id;
+                              return (
+                                <div
+                                  key={pl.id}
+                                  className="glass-panel rounded-2xl p-3 flex flex-col justify-between gap-2.5 hover:bg-white/[0.06] transition-colors"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenSummary(pl)}
+                                    className="text-left space-y-2 group"
+                                  >
+                                    <div className="relative aspect-square rounded-xl overflow-hidden">
+                                      <ArtworkImage
+                                        src={pl.artwork}
+                                        alt={pl.name}
+                                        className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                                      />
+                                      <div className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-[var(--accent-hex)] text-zinc-950 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-lg">
+                                        <Play size={14} className="fill-current ml-0.5" />
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                                      <p className="text-xs text-zinc-400 truncate capitalize">
+                                        {pl.language || pl.subtitle}
+                                        {pl.songCount ? ` · ${pl.songCount} tracks` : ''}
+                                      </p>
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => handleSaveCuratedPlaylist(pl)}
+                                    className="w-full py-1.5 px-2.5 rounded-lg bg-white/[0.07] hover:bg-[var(--accent-hex)] hover:text-zinc-950 text-[11px] font-semibold text-zinc-200 inline-flex items-center justify-center gap-1 transition-colors"
+                                  >
+                                    <Plus size={12} />
+                                    <span>{saving ? 'Saving...' : 'Save Playlist'}</span>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Infinite Scroll Sentinel + Manual Load More */}
+                          <div ref={regionalLoadMoreSentinelRef} className="pt-2 flex flex-col items-center gap-3">
+                            {regionalPlaylistsHasMore ? (
+                              <button
+                                type="button"
+                                disabled={regionalPlaylistsLoadingMore || loadingAllRegional}
+                                onClick={handleLoadMoreRegionalPlaylists}
+                                className="px-5 h-10 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-semibold text-white inline-flex items-center gap-2 disabled:opacity-60"
+                              >
+                                {(regionalPlaylistsLoadingMore || loadingAllRegional) && (
+                                  <Loader2 size={14} className="animate-spin text-[var(--accent-hex)]" />
+                                )}
+                                <span>
+                                  {loadingAllRegional
+                                    ? `Streaming all playlists (${regionalPlaylists.length.toLocaleString()} loaded)...`
+                                    : regionalPlaylistsLoadingMore
+                                    ? 'Loading more playlists...'
+                                    : 'Load More Playlists'}
+                                </span>
+                              </button>
+                            ) : (
+                              <p className="text-xs text-zinc-500 font-mono-tabular">
+                                All {regionalPlaylists.length.toLocaleString()} playlists loaded from API
+                              </p>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </section>
                   </div>
                 )}
               </div>
@@ -1924,14 +2511,28 @@ export default function App() {
         {/* Add-to-Playlist Picker Modal */}
         <PlaylistPickerModal
           track={pickerTrack}
-          playlists={playlists}
+          playlists={enrichedPlaylists}
           onClose={() => setPickerTrack(null)}
           onAddToExisting={handleAddToExistingPlaylist}
           onCreateAndAdd={(name, tr) => handleCreatePlaylist(name, tr)}
         />
 
+        {/* All-in-1 Create Playlist Studio Modal */}
+        <CreatePlaylistModal
+          isOpen={createPlaylistOpen}
+          defaultLanguage={playlistLanguage}
+          onClose={() => setCreatePlaylistOpen(false)}
+          onCreate={(payload) => handleCreatePlaylist(payload)}
+        />
+
+        {/* Live Download Stats & Metadata Progress Card */}
+        <DownloadStatusPanel
+          stat={downloadStat}
+          onDismiss={() => setDownloadStat(null)}
+        />
+
         {/* Toast Notification */}
-        {toast && (
+        {toast && !downloadStat && (
           <div className="fixed bottom-24 right-4 sm:right-5 z-50 glass-elevated px-4 py-2.5 rounded-xl text-xs font-medium text-white shadow-xl border border-white/[0.12]">
             {toast}
           </div>

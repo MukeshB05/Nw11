@@ -140,7 +140,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   eqPreset: 'flat',
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   notificationsEnabled: true,
-  audioOutputDeviceId: 'default',
   autoFullScreen: false,
   rgbCoverBackground: true,
 };

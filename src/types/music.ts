@@ -39,9 +39,14 @@ export interface Track {
   id: string;
   title: string;
   artist: string;
+  albumArtist?: string;
   album: string;
+  albumId?: string;
   language: string;
   year?: string;
+  releaseDate?: string;
+  copyright?: string;
+  label?: string;
   duration: number;
   artwork: string;
   artworkSmall?: string;
@@ -59,6 +64,25 @@ export interface Track {
   };
 }
 
+export type DownloadPhase = 'fetching' | 'encoding' | 'tagging' | 'complete' | 'error';
+
+export interface DownloadStat {
+  trackId: string;
+  track: Track;
+  phase: DownloadPhase;
+  loadedBytes: number;
+  totalBytes: number;
+  fileSizeBits: number;
+  speedBps: number;
+  downloadTimeSec: number | null;
+  remainingTimeSec: number | null;
+  progressPct: number;
+  elapsedSec: number;
+  hasCover: boolean;
+  fileName?: string;
+  errorMessage?: string;
+}
+
 export interface AlbumSummary {
   id: string;
   name: string;
@@ -71,11 +95,21 @@ export interface AlbumSummary {
   tracks?: Track[];
 }
 
+export interface ArtistSummary {
+  id: string;
+  name: string;
+  role: string;
+  artwork: string;
+}
+
 export interface UserPlaylist {
   id: string;
   name: string;
   description: string;
   coverUrl: string;
+  customCoverDataUrl?: string;
+  coverMode?: 'auto-collage' | 'single' | 'custom';
+  language?: RegionalLanguage | 'all';
   source: 'custom' | 'spotify-import' | 'saved';
   songCount: number;
   tracks: Track[];
@@ -110,7 +144,6 @@ export interface UserSettings {
   eqPreset: string;
   eqBands: number[];
   notificationsEnabled: boolean;
-  audioOutputDeviceId: string;
   autoFullScreen: boolean;
   rgbCoverBackground: boolean;
 }

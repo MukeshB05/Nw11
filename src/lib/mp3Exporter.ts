@@ -2,9 +2,15 @@ import { Mp3Encoder } from '@breezystack/lamejs';
 import { ID3Writer } from 'browser-id3-writer';
 import { StreamingQuality, Track } from '../types/music';
 import { BRAND_ASSETS } from './constants';
-import { fetchDynamicArtwork } from './musicApi';
+import { fetchDynamicArtwork, formatArtistList } from './musicApi';
 
 const ID3_COVER_FRONT = 0x03;
+
+export function formatBrandedTrackTitle(title: string | undefined | null): string {
+  const base = (title || 'Untitled').trim() || 'Untitled';
+  if (/\bDreamly5\b/i.test(base)) return base;
+  return `${base} - Dreamly5`;
+}
 
 function floatToInt16Chunk(
   floatData: Float32Array,
@@ -89,7 +95,9 @@ function getTargetKbps(quality: StreamingQuality): number {
 export async function buildMp3WithCoverArt(
   audioBlob: Blob,
   track: Track,
-  quality: StreamingQuality
+  quality: StreamingQuality,
+  onEncodeProgress?: (pct: number) => void,
+  onTaggingStart?: () => void
 ): Promise<{ blob: Blob; ext: 'mp3' | 'm4a'; hasCover: boolean }> {
   const coverPromise = fetchCoverImageBuffer(track);
 
@@ -139,6 +147,10 @@ export async function buildMp3WithCoverArt(
         totalByteLen += encoded.length;
       }
 
+      if (onEncodeProgress && totalSamples > 0) {
+        onEncodeProgress(Math.min(99, Math.round((end / totalSamples) * 100)));
+      }
+
       // Yield briefly to keep UI animations & audio playback smooth
       await new Promise((r) => setTimeout(r, 0));
     }
@@ -149,6 +161,9 @@ export async function buildMp3WithCoverArt(
       totalByteLen += tail.length;
     }
 
+    onEncodeProgress?.(100);
+    onTaggingStart?.();
+
     const mp3Buffer = new Uint8Array(totalByteLen);
     let writeOffset = 0;
     for (const chunk of mp3Chunks) {
@@ -157,24 +172,42 @@ export async function buildMp3WithCoverArt(
     }
 
     const writer = new ID3Writer(mp3Buffer.buffer);
-    writer.setFrame('TIT2', track.title || 'Untitled');
-    const artists = track.artist
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (artists.length > 0) {
-      writer.setFrame('TPE1', artists);
-    }
-    if (track.album) {
-      writer.setFrame('TALB', track.album);
-    }
-    if (track.year) {
-      const yr = parseInt(track.year, 10);
+
+    // 1. Track Title with Website Name ("Track Name - Dreamly5")
+    writer.setFrame('TIT2', formatBrandedTrackTitle(track.title));
+
+    // 2. Artist Full Name (e.g. "Mukesh, Kumar" — single element preserves ", " instead of "/")
+    const fullArtist = formatArtistList([track.artist]) || track.artist || 'Unknown Artist';
+    writer.setFrame('TPE1', [fullArtist]);
+
+    // 3. Album Artist
+    const fullAlbumArtist =
+      formatArtistList([track.albumArtist || '']) || fullArtist;
+    writer.setFrame('TPE2', fullAlbumArtist);
+
+    // 4. Album Name
+    writer.setFrame('TALB', track.album || track.title || 'Single');
+
+    // 5. Release Year
+    const yearMatch = (track.year || track.releaseDate || '').match(/(19|20)\d{2}/);
+    if (yearMatch) {
+      const yr = parseInt(yearMatch[0], 10);
       if (Number.isFinite(yr) && yr >= 1900 && yr <= 2100) {
         writer.setFrame('TYER', yr);
       }
     }
 
+    // 6. Copyright
+    if (track.copyright?.trim()) {
+      writer.setFrame('TCOP', track.copyright.trim());
+    }
+
+    // 7. Label (Publisher)
+    if (track.label?.trim()) {
+      writer.setFrame('TPUB', track.label.trim());
+    }
+
+    // 8. Cover Image (APIC front cover)
     const coverBuffer = await coverPromise;
     let hasCover = false;
     if (coverBuffer && coverBuffer.byteLength > 0) {

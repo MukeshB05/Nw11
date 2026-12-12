@@ -117,7 +117,7 @@ input[type="range"].volume-slider,
 input[type="range"].seek-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 5px;
+  height: 6px;
   border-radius: 9999px;
   cursor: pointer;
   touch-action: none;
@@ -128,8 +128,8 @@ input[type="range"].volume-slider::-webkit-slider-thumb,
 input[type="range"].seek-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 9999px;
   background: #ffffff;
   border: 2px solid var(--accent-hex);
@@ -141,13 +141,13 @@ input[type="range"].volume-slider:hover::-webkit-slider-thumb,
 input[type="range"].volume-slider:active::-webkit-slider-thumb,
 input[type="range"].seek-slider:hover::-webkit-slider-thumb,
 input[type="range"].seek-slider:active::-webkit-slider-thumb {
-  transform: scale(1.2);
+  transform: scale(1.18);
 }
 
 input[type="range"].volume-slider::-moz-range-thumb,
 input[type="range"].seek-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 9999px;
   background: #ffffff;
   border: 2px solid var(--accent-hex);

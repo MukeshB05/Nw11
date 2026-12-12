@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Home,
   Compass,
@@ -12,16 +12,22 @@ import {
   Settings,
   Search,
   X,
+  Plus,
+  ChevronDown,
+  ChevronRight,
   User as UserIcon,
 } from 'lucide-react';
-import { SectionId } from '../types/music';
-import { BRAND_ASSETS } from '../lib/constants';
+import { RegionalLanguage, SectionId } from '../types/music';
+import { BRAND_ASSETS, REGIONAL_LANGUAGES } from '../lib/constants';
 
 interface SlidingMenuProps {
   isOpen: boolean;
   onClose: () => void;
   activeSection: SectionId;
   onSelectSection: (section: SectionId) => void;
+  playlistLanguage: RegionalLanguage | 'all';
+  onSelectPlaylistLanguage: (lang: RegionalLanguage | 'all') => void;
+  onOpenCreatePlaylist: () => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSearchSubmit: (e: React.FormEvent) => void;
@@ -52,6 +58,9 @@ export function SlidingMenu({
   onClose,
   activeSection,
   onSelectSection,
+  playlistLanguage,
+  onSelectPlaylistLanguage,
+  onOpenCreatePlaylist,
   searchQuery,
   onSearchChange,
   onSearchSubmit,
@@ -60,8 +69,25 @@ export function SlidingMenu({
   offlineCount,
   wakeLockActive,
 }: SlidingMenuProps) {
+  const [playlistsExpanded, setPlaylistsExpanded] = useState(true);
+
   const handleNav = (id: SectionId) => {
+    if (id === 'playlists') {
+      onSelectPlaylistLanguage('all');
+    }
     onSelectSection(id);
+    onClose();
+  };
+
+  const handleSelectLangPlaylist = (lang: RegionalLanguage) => {
+    onSelectPlaylistLanguage(lang);
+    onSelectSection('playlists');
+    onClose();
+  };
+
+  const handleCreatePlaylistClick = () => {
+    onSelectSection('playlists');
+    onOpenCreatePlaylist();
     onClose();
   };
 
@@ -70,22 +96,23 @@ export function SlidingMenu({
       {/* Backdrop for mobile / sliding drawer */}
       {isOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/65 backdrop-blur-sm lg:hidden transition-opacity"
+          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden transition-opacity"
           onClick={onClose}
           aria-hidden="true"
         />
       )}
 
       <aside
-        className={`fixed top-0 left-0 bottom-0 z-50 w-72 glass-panel border-r border-white/[0.08] flex flex-col transition-transform duration-200 ease-out lg:translate-x-0 ${
+        className={`fixed top-0 left-0 bottom-0 z-50 w-72 max-w-[85vw] glass-panel border-r border-white/[0.08] flex flex-col transition-transform duration-200 ease-out lg:translate-x-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
         aria-label="Primary Navigation"
       >
         {/* Top Brand Logo + Search Bar inside Sliding Menu */}
-        <div className="p-4 space-y-4 border-b border-white/[0.07]">
-          <div className="flex items-center justify-between">
+        <div className="p-4 space-y-3.5 border-b border-white/[0.07] shrink-0">
+          <div className="flex items-center justify-between gap-2">
             <button
+              type="button"
               onClick={() => handleNav('home')}
               className="flex items-center text-left group focus-visible:outline-none min-w-0"
               aria-label="Dreamly5 Home"
@@ -98,8 +125,9 @@ export function SlidingMenu({
               />
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06]"
+              className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.08]"
               aria-label="Close navigation menu"
             >
               <X size={18} />
@@ -122,16 +150,88 @@ export function SlidingMenu({
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        <nav className="flex-1 overflow-y-auto overscroll-contain px-3 py-3.5 space-y-5">
           <div className="space-y-1">
             {PRIMARY_NAV.map((item) => {
               const Icon = item.icon;
-              const active = activeSection === item.id;
+              const isPlaylists = item.id === 'playlists';
+              const active = isPlaylists
+                ? activeSection === 'playlists' && playlistLanguage === 'all'
+                : activeSection === item.id;
+
+              if (isPlaylists) {
+                return (
+                  <div key={item.id} className="space-y-1">
+                    <div
+                      className={`w-full flex items-center rounded-xl transition-colors ${
+                        activeSection === 'playlists'
+                          ? 'bg-white/[0.08] text-white'
+                          : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleNav('playlists')}
+                        className="flex-1 min-h-[42px] flex items-center gap-3 px-3 py-2 text-sm font-medium text-left min-w-0"
+                      >
+                        <span className={activeSection === 'playlists' ? 'text-[var(--accent-hex)]' : 'text-zinc-400'}>
+                          <Icon size={18} />
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPlaylistsExpanded((v) => !v)}
+                        aria-expanded={playlistsExpanded}
+                        aria-label="Toggle playlist languages"
+                        className="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-r-xl text-zinc-400 hover:text-white"
+                      >
+                        {playlistsExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                      </button>
+                    </div>
+
+                    {playlistsExpanded && (
+                      <div className="ml-4 pl-3 border-l border-white/[0.08] space-y-1 py-1">
+                        <button
+                          type="button"
+                          onClick={handleCreatePlaylistClick}
+                          className="w-full min-h-[38px] flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--accent-hex)] bg-[rgba(var(--accent-rgb),0.12)] hover:bg-[rgba(var(--accent-rgb),0.2)] transition-colors whitespace-nowrap"
+                        >
+                          <Plus size={14} />
+                          <span>Create Playlist</span>
+                        </button>
+
+                        {REGIONAL_LANGUAGES.map((lang) => {
+                          const langActive =
+                            activeSection === 'playlists' && playlistLanguage === lang.id;
+                          return (
+                            <button
+                              key={lang.id}
+                              type="button"
+                              onClick={() => handleSelectLangPlaylist(lang.id)}
+                              className={`w-full min-h-[36px] flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors whitespace-nowrap ${
+                                langActive
+                                  ? 'bg-white/[0.1] text-white font-semibold'
+                                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
+                              }`}
+                            >
+                              <span className="truncate">{lang.label}</span>
+                              <span className="text-[11px] text-zinc-500">{lang.native}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => handleNav(item.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                  className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-white/[0.1] text-white'
                       : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
@@ -158,8 +258,9 @@ export function SlidingMenu({
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => handleNav(item.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                  className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-white/[0.1] text-white'
                       : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
@@ -183,10 +284,11 @@ export function SlidingMenu({
         </nav>
 
         {/* Bottom Cloud Sync Profile Summary */}
-        <div className="p-3 border-t border-white/[0.07]">
+        <div className="p-3 border-t border-white/[0.07] shrink-0">
           <button
+            type="button"
             onClick={() => handleNav('settings')}
-            className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-white/[0.05] transition-colors text-left"
+            className="w-full min-h-[44px] flex items-center gap-3 px-2.5 py-2 rounded-xl hover:bg-white/[0.05] transition-colors text-left"
           >
             {userPhotoUrl ? (
               <img

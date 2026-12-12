@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { User } from 'firebase/auth';
 import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar } from 'lucide-react';
 import {
@@ -14,7 +14,6 @@ import {
   STREAMING_QUALITY_OPTIONS,
   THEME_ACCENTS,
 } from '../lib/constants';
-import { audioEngine } from '../lib/audioEngine';
 
 function formatAutomaticLastUpdated(): string {
   try {
@@ -52,23 +51,8 @@ export function SettingsView({
   onSignOut,
   onRequestNotifications,
 }: SettingsViewProps) {
-  const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
-  const [deviceStatus, setDeviceStatus] = useState('');
   const [devLogoFailed, setDevLogoFailed] = useState(false);
   const lastUpdatedDisplay = formatAutomaticLastUpdated();
-
-  useEffect(() => {
-    const loadDevices = async () => {
-      try {
-        if (!navigator.mediaDevices?.enumerateDevices) return;
-        const devs = await navigator.mediaDevices.enumerateDevices();
-        setOutputDevices(devs.filter((d) => d.kind === 'audiooutput'));
-      } catch {
-        // ignore if unsupported
-      }
-    };
-    loadDevices();
-  }, []);
 
   const toggleMusicLanguage = (lang: RegionalLanguage) => {
     const exists = settings.musicLanguages.includes(lang);
@@ -80,19 +64,12 @@ export function SettingsView({
     }
   };
 
-  const handleOutputDeviceChange = async (deviceId: string) => {
-    onUpdateSettings({ audioOutputDeviceId: deviceId });
-    const ok = await audioEngine.setOutputDevice(deviceId);
-    setDeviceStatus(ok ? 'Audio output switched' : 'Using system default output');
-    setTimeout(() => setDeviceStatus(''), 2500);
-  };
-
   return (
     <div className="space-y-8 max-w-4xl">
       <div>
         <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">Settings</h1>
         <p className="text-sm text-zinc-400 mt-1">
-          Configure cloud sync, regional languages, glass theme, audio fidelity, and output routing.
+          Configure cloud sync, regional languages, glass theme, audio fidelity, and playback.
         </p>
       </div>
 
@@ -299,11 +276,11 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* 4. Streaming Quality & Audio Output Device */}
+      {/* 4. Streaming Quality */}
       <section className="glass-panel rounded-2xl p-6 space-y-5">
         <div className="flex items-center gap-2.5 text-white font-display font-semibold text-lg">
           <Speaker size={19} className="text-[var(--accent-hex)]" />
-          <h2>Streaming Quality &amp; Audio Output Device</h2>
+          <h2>Streaming Quality</h2>
         </div>
 
         <div className="space-y-2">
@@ -333,43 +310,6 @@ export function SettingsView({
               </button>
             );
           })}
-        </div>
-
-        <div className="pt-2 border-t border-white/[0.07] grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-400 block">Audio Output Device</label>
-            <select
-              value={settings.audioOutputDeviceId}
-              onChange={(e) => handleOutputDeviceChange(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl bg-zinc-900 border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[var(--accent-hex)]"
-            >
-              <option value="default">System Default Output</option>
-              {outputDevices.map((dev, idx) => (
-                <option key={dev.deviceId || idx} value={dev.deviceId}>
-                  {dev.label || `Audio Output ${idx + 1}`}
-                </option>
-              ))}
-            </select>
-            {deviceStatus && <p className="text-xs text-[var(--accent-hex)]">{deviceStatus}</p>}
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-medium text-zinc-400">Crossfade Duration</label>
-              <span className="text-xs font-mono-tabular text-zinc-300">
-                {settings.crossfadeSeconds === 0 ? 'Off' : `${settings.crossfadeSeconds}s`}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={12}
-              step={1}
-              value={settings.crossfadeSeconds}
-              onChange={(e) => onUpdateSettings({ crossfadeSeconds: Number(e.target.value) })}
-              className="w-full studio-slider mt-2"
-            />
-          </div>
         </div>
       </section>
 
@@ -459,17 +399,6 @@ export function SettingsView({
               <p className="text-xs text-zinc-400 flex items-center gap-1.5 font-mono-tabular">
                 <Calendar size={13} className="text-zinc-400 shrink-0" />
                 <span>Website Last Updated: {lastUpdatedDisplay}</span>
-              </p>
-              <p className="text-xs text-zinc-400 truncate">
-                Website:{' '}
-                <a
-                  href={DEVELOPER_INFO.website}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[var(--accent-hex)] hover:underline"
-                >
-                  {DEVELOPER_INFO.website}
-                </a>
               </p>
             </div>
           </div>

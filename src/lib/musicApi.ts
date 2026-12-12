@@ -1,4 +1,4 @@
-import { AlbumSummary, LyricsData, LyricsLine, RegionalLanguage, StreamingQuality, Track } from '../types/music';
+import { AlbumSummary, ArtistSummary, LyricsData, LyricsLine, RegionalLanguage, StreamingQuality, Track } from '../types/music';
 import { ART_API_BASE_URL, LYRICS_API_BASE_URL, MUSIC_API_BASE_URL } from './constants';
 
 export function decodeHtml(input: string | undefined | null): string {
@@ -30,18 +30,78 @@ function pickImage(img: unknown): { large: string; small: string } {
   return { large: '', small: '' };
 }
 
+export function formatArtistList(rawInputs: Array<string | undefined | null>): string {
+  const seen = new Set<string>();
+  const names: string[] = [];
+
+  for (const input of rawInputs) {
+    if (!input) continue;
+    const decoded = decodeHtml(input);
+    for (const part of decoded.split(',')) {
+      const clean = part.replace(/\s+/g, ' ').trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      names.push(clean);
+    }
+  }
+
+  return names.join(', ');
+}
+
+function collectArtistNames(arr: unknown): string[] {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map((a: any) => (typeof a === 'string' ? a : a?.name))
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+}
+
 function mapSongObject(raw: any): Track | null {
   if (!raw || !raw.id) return null;
   const img = pickImage(raw.image);
+
+  const primaryList = collectArtistNames(raw.artists?.primary);
+  const featuredList = collectArtistNames(raw.artists?.featured);
+  const roleMusicians = Array.isArray(raw.artists?.all)
+    ? raw.artists.all
+        .filter((a: any) => {
+          const role = String(a?.role || '').toLowerCase();
+          return role === 'singer' || role === 'primary_artists' || role === 'featured' || role === 'music';
+        })
+        .map((a: any) => a?.name)
+    : [];
+
   const artistNames =
-    raw.artists?.primary?.map((a: any) => decodeHtml(a.name)).filter(Boolean).join(', ') ||
-    (Array.isArray(raw.artists)
-      ? raw.artists.map((a: any) => decodeHtml(a.name)).filter(Boolean).join(', ')
-      : '') ||
-    decodeHtml(raw.primaryArtists) ||
-    decodeHtml(raw.more_info?.music) ||
-    decodeHtml(raw.subtitle?.split(' - ')?.[0]) ||
-    'Unknown Artist';
+    formatArtistList([
+      ...primaryList,
+      ...featuredList,
+      ...(primaryList.length === 0 && featuredList.length === 0 ? roleMusicians : []),
+      ...(Array.isArray(raw.artists) ? collectArtistNames(raw.artists) : []),
+      raw.primaryArtists,
+      raw.singers,
+      raw.more_info?.music,
+      raw.subtitle?.split(' - ')?.[0],
+    ]) || 'Unknown Artist';
+
+  const composerNames = Array.isArray(raw.artists?.all)
+    ? raw.artists.all
+        .filter((a: any) => {
+          const role = String(a?.role || '').toLowerCase();
+          return role === 'music' || role === 'composer';
+        })
+        .map((a: any) => a?.name)
+    : [];
+
+  const albumArtistNames =
+    formatArtistList([
+      raw.albumArtist,
+      raw.album_artist,
+      ...collectArtistNames(raw.album?.artists?.primary),
+      ...composerNames,
+      raw.more_info?.music,
+      ...primaryList,
+    ]) || artistNames;
 
   const urls: Track['streamUrls'] = {};
   if (Array.isArray(raw.downloadUrl)) {
@@ -52,13 +112,21 @@ function mapSongObject(raw: any): Track | null {
     }
   }
 
+  const releaseDate = raw.releaseDate ? String(raw.releaseDate).trim() : undefined;
+  const rawYear = raw.year ? String(raw.year).trim() : releaseDate ? releaseDate.slice(0, 4) : undefined;
+
   return {
     id: String(raw.id),
     title: decodeHtml(raw.name || raw.title || 'Untitled'),
     artist: artistNames,
+    albumArtist: albumArtistNames,
     album: decodeHtml(raw.album?.name || raw.more_info?.album || ''),
+    albumId: raw.album?.id ? String(raw.album.id) : undefined,
     language: String(raw.language || 'tamil').toLowerCase(),
-    year: raw.year ? String(raw.year) : undefined,
+    year: rawYear,
+    releaseDate,
+    copyright: decodeHtml(raw.copyright || raw.more_info?.copyright_text || ''),
+    label: decodeHtml(raw.label || raw.more_info?.label || ''),
     duration: Number(raw.duration || raw.more_info?.duration || 0),
     artwork: img.large,
     artworkSmall: img.small,
@@ -91,6 +159,60 @@ export async function ensureTrackStreamable(track: Track): Promise<Track> {
   }
   const detail = await fetchSongById(track.id);
   return detail || track;
+}
+
+export async function enrichTrackMetadataForDownload(track: Track): Promise<Track> {
+  if (track.isLocal) return track;
+
+  let merged: Track = {
+    ...track,
+    artist: formatArtistList([track.artist]) || track.artist,
+    albumArtist: track.albumArtist ? formatArtistList([track.albumArtist]) : undefined,
+  };
+
+  if (
+    !merged.copyright ||
+    !merged.label ||
+    !merged.albumArtist ||
+    !merged.year ||
+    !merged.streamUrls['320kbps']
+  ) {
+    const detail = await fetchSongById(track.id);
+    if (detail) {
+      merged = {
+        ...detail,
+        ...merged,
+        title: detail.title || merged.title,
+        artist: detail.artist || merged.artist,
+        albumArtist: detail.albumArtist || merged.albumArtist,
+        album: detail.album || merged.album,
+        albumId: detail.albumId || merged.albumId,
+        year: detail.year || merged.year,
+        releaseDate: detail.releaseDate || merged.releaseDate,
+        copyright: detail.copyright || merged.copyright,
+        label: detail.label || merged.label,
+        artwork: detail.artwork || merged.artwork,
+        artworkSmall: detail.artworkSmall || merged.artworkSmall,
+        streamUrls: {
+          ...detail.streamUrls,
+          ...merged.streamUrls,
+        },
+      };
+    }
+  }
+
+  if (merged.albumId && !merged.albumArtist) {
+    const albumData = await fetchAlbumTracks(merged.albumId);
+    if (albumData.info?.subtitle) {
+      merged.albumArtist = formatArtistList([albumData.info.subtitle]) || merged.artist;
+    }
+  }
+
+  if (!merged.albumArtist) {
+    merged.albumArtist = merged.artist;
+  }
+
+  return merged;
 }
 
 export async function fetchSongById(id: string): Promise<Track | null> {
@@ -144,27 +266,168 @@ export async function searchAlbums(queryStr: string, limitCount = 12): Promise<A
   }
 }
 
-export async function searchPlaylists(queryStr: string, limitCount = 12): Promise<AlbumSummary[]> {
-  if (!queryStr.trim()) return [];
+export interface PlaylistSearchPage {
+  playlists: AlbumSummary[];
+  total: number;
+  page: number;
+  hasMore: boolean;
+}
+
+export async function searchPlaylistsPage(
+  queryStr: string,
+  page = 1,
+  limitCount = 50
+): Promise<PlaylistSearchPage> {
+  if (!queryStr.trim()) {
+    return { playlists: [], total: 0, page, hasMore: false };
+  }
+  const safePage = Math.max(1, page);
   try {
     const res = await fetch(
-      `${MUSIC_API_BASE_URL}/search/playlists?query=${encodeURIComponent(queryStr.trim())}&limit=${limitCount}`
+      `${MUSIC_API_BASE_URL}/search/playlists?query=${encodeURIComponent(queryStr.trim())}&page=${safePage}&limit=${limitCount}`
     );
-    if (!res.ok) return [];
+    if (!res.ok) return { playlists: [], total: 0, page: safePage, hasMore: false };
     const json = await res.json();
-    const list = json?.data?.results || [];
-    return list.map((p: any) => ({
+    const data = json?.data;
+    const list = Array.isArray(data?.results) ? data.results : [];
+    const total = Number(data?.total || 0);
+    const start = Number(data?.start || (safePage - 1) * limitCount + 1);
+    const playlists: AlbumSummary[] = list.map((p: any) => ({
       id: String(p.id),
       name: decodeHtml(p.name || p.title),
       subtitle: `${Number(p.songCount || 0)} tracks`,
-      language: String(p.language || ''),
+      language: String(p.language || '').toLowerCase(),
       artwork: pickImage(p.image).large,
       type: 'playlist' as const,
       songCount: Number(p.songCount || 0),
     }));
+    const hasMore =
+      list.length > 0 &&
+      (total > 0 ? start + list.length - 1 < total : list.length >= Math.min(limitCount, 20));
+    return { playlists, total: total || playlists.length, page: safePage, hasMore };
+  } catch {
+    return { playlists: [], total: 0, page: safePage, hasMore: false };
+  }
+}
+
+export async function searchPlaylists(queryStr: string, limitCount = 50): Promise<AlbumSummary[]> {
+  const res = await searchPlaylistsPage(queryStr, 1, limitCount);
+  return res.playlists;
+}
+
+const ALL_REGIONAL_LANGS: RegionalLanguage[] = [
+  'tamil',
+  'malayalam',
+  'hindi',
+  'english',
+  'telugu',
+  'kannada',
+];
+
+export async function fetchRegionalPlaylistsPage(
+  language: RegionalLanguage | 'all',
+  page = 1,
+  customQuery = ''
+): Promise<PlaylistSearchPage> {
+  const safePage = Math.max(1, page);
+  const q = customQuery.trim();
+
+  if (q) {
+    const queryWithLang =
+      language !== 'all' && !q.toLowerCase().includes(language) ? `${q} ${language}` : q;
+    const res = await searchPlaylistsPage(queryWithLang, safePage, 50);
+    return {
+      ...res,
+      playlists: res.playlists.map((p) => ({
+        ...p,
+        language: p.language || (language === 'all' ? '' : language),
+      })),
+    };
+  }
+
+  if (language === 'all') {
+    const pages = await Promise.all(
+      ALL_REGIONAL_LANGS.map(async (lang) => {
+        const res = await searchPlaylistsPage(lang, safePage, 40);
+        return {
+          ...res,
+          playlists: res.playlists.map((p) => ({
+            ...p,
+            language: p.language || lang,
+          })),
+        };
+      })
+    );
+    const merged = interleaveLists(
+      pages.map((p) => p.playlists),
+      (p) => p.id,
+      500
+    );
+    const total = pages.reduce((sum, p) => sum + p.total, 0);
+    const hasMore = pages.some((p) => p.hasMore);
+    return { playlists: merged, total, page: safePage, hasMore };
+  }
+
+  const res = await searchPlaylistsPage(language, safePage, 50);
+  return {
+    ...res,
+    playlists: res.playlists.map((p) => ({
+      ...p,
+      language: p.language || language,
+    })),
+  };
+}
+
+export async function searchArtists(queryStr: string, limitCount = 10): Promise<ArtistSummary[]> {
+  if (!queryStr.trim()) return [];
+  try {
+    const res = await fetch(
+      `${MUSIC_API_BASE_URL}/search/artists?query=${encodeURIComponent(queryStr.trim())}&limit=${limitCount}`
+    );
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list = json?.data?.results || [];
+    return list.map((a: any) => ({
+      id: String(a.id),
+      name: decodeHtml(a.name || a.title),
+      role: decodeHtml(a.role || 'Artist'),
+      artwork: pickImage(a.image).large,
+    }));
   } catch {
     return [];
   }
+}
+
+export async function fetchArtistSongs(artistId: string, artistName?: string): Promise<Track[]> {
+  if (!artistId) return [];
+  try {
+    const res = await fetch(`${MUSIC_API_BASE_URL}/artists/${encodeURIComponent(artistId)}/songs?page=0`);
+    if (res.ok) {
+      const json = await res.json();
+      const arr = Array.isArray(json?.data?.songs) ? json.data.songs : [];
+      if (arr.length > 0) {
+        return (arr.map(mapSongObject).filter(Boolean) as Track[]).slice(0, 12);
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const res = await fetch(`${MUSIC_API_BASE_URL}/artists?id=${encodeURIComponent(artistId)}`);
+    if (res.ok) {
+      const json = await res.json();
+      const topSongs = Array.isArray(json?.data?.topSongs) ? json.data.topSongs : [];
+      if (topSongs.length > 0) {
+        return (topSongs.map(mapSongObject).filter(Boolean) as Track[]).slice(0, 12);
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  if (artistName) {
+    return searchSongs(artistName, 10);
+  }
+  return [];
 }
 
 export async function fetchAlbumTracks(albumId: string): Promise<{ info: AlbumSummary | null; tracks: Track[] }> {
@@ -174,11 +437,17 @@ export async function fetchAlbumTracks(albumId: string): Promise<{ info: AlbumSu
     const json = await res.json();
     const d = json?.data;
     if (!d) return { info: null, tracks: [] };
-    const tracks = Array.isArray(d.songs) ? (d.songs.map(mapSongObject).filter(Boolean) as Track[]) : [];
+    const albumPrimaryArtist = formatArtistList(collectArtistNames(d.artists?.primary));
+    const tracks = Array.isArray(d.songs)
+      ? (d.songs.map(mapSongObject).filter(Boolean) as Track[]).map((t) => ({
+          ...t,
+          albumArtist: t.albumArtist || albumPrimaryArtist || t.artist,
+        }))
+      : [];
     const info: AlbumSummary = {
       id: String(d.id),
       name: decodeHtml(d.name),
-      subtitle: decodeHtml(d.description || d.artists?.primary?.map((a: any) => a.name).join(', ') || ''),
+      subtitle: albumPrimaryArtist || decodeHtml(d.description || ''),
       language: String(d.language || ''),
       year: d.year ? String(d.year) : undefined,
       artwork: pickImage(d.image).large,
@@ -194,7 +463,7 @@ export async function fetchAlbumTracks(albumId: string): Promise<{ info: AlbumSu
 
 export async function fetchPlaylistTracks(playlistId: string): Promise<{ info: AlbumSummary | null; tracks: Track[] }> {
   try {
-    const res = await fetch(`${MUSIC_API_BASE_URL}/playlists?id=${encodeURIComponent(playlistId)}&limit=50`);
+    const res = await fetch(`${MUSIC_API_BASE_URL}/playlists?id=${encodeURIComponent(playlistId)}&limit=500`);
     if (!res.ok) return { info: null, tracks: [] };
     const json = await res.json();
     const d = json?.data;
