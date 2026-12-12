@@ -146,6 +146,9 @@ export interface UserSettings {
   notificationsEnabled: boolean;
   autoFullScreen: boolean;
   rgbCoverBackground: boolean;
+  dolbyEnabled: boolean;
+  spatialAudioEnabled: boolean;
+  gaplessEnabled: boolean;
 }
 
 export interface AppNotification {

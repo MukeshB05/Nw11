@@ -16,6 +16,8 @@ import {
   ChevronDown,
   ChevronRight,
   User as UserIcon,
+  AudioWaveform,
+  Speaker,
 } from 'lucide-react';
 import { RegionalLanguage, SectionId } from '../types/music';
 import { BRAND_ASSETS, REGIONAL_LANGUAGES } from '../lib/constants';
@@ -35,6 +37,10 @@ interface SlidingMenuProps {
   userPhotoUrl?: string | null;
   offlineCount: number;
   wakeLockActive: boolean;
+  dolbyEnabled: boolean;
+  spatialAudioEnabled: boolean;
+  onToggleDolby: () => void;
+  onToggleSpatialAudio: () => void;
 }
 
 const PRIMARY_NAV: { id: SectionId; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
@@ -68,6 +74,10 @@ export function SlidingMenu({
   userPhotoUrl,
   offlineCount,
   wakeLockActive,
+  dolbyEnabled,
+  spatialAudioEnabled,
+  onToggleDolby,
+  onToggleSpatialAudio,
 }: SlidingMenuProps) {
   const [playlistsExpanded, setPlaylistsExpanded] = useState(true);
 
@@ -280,6 +290,69 @@ export function SlidingMenu({
                 </button>
               );
             })}
+          </div>
+
+          {/* Dolby Audio & Spatial Surround Quick Controls */}
+          <div className="pt-3 border-t border-white/[0.07] space-y-1.5">
+            <p className="px-3 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              Audio Enhancement
+            </p>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dolbyEnabled}
+              onClick={onToggleDolby}
+              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                dolbyEnabled
+                  ? 'bg-white/[0.09] text-white'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/[0.04]'
+              }`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className={dolbyEnabled ? 'text-[var(--accent-hex)]' : 'text-zinc-400'}>
+                  <AudioWaveform size={17} />
+                </span>
+                <span className="truncate">Dolby Option</span>
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold font-mono-tabular shrink-0 ${
+                  dolbyEnabled
+                    ? 'bg-[var(--accent-hex)] text-zinc-950'
+                    : 'bg-white/[0.08] text-zinc-400'
+                }`}
+              >
+                {dolbyEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={spatialAudioEnabled}
+              onClick={onToggleSpatialAudio}
+              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                spatialAudioEnabled
+                  ? 'bg-white/[0.09] text-white'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/[0.04]'
+              }`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className={spatialAudioEnabled ? 'text-[var(--accent-hex)]' : 'text-zinc-400'}>
+                  <Speaker size={17} />
+                </span>
+                <span className="truncate">Spatial Audio</span>
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold font-mono-tabular shrink-0 ${
+                  spatialAudioEnabled
+                    ? 'bg-[var(--accent-hex)] text-zinc-950'
+                    : 'bg-white/[0.08] text-zinc-400'
+                }`}
+              >
+                {spatialAudioEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
           </div>
         </nav>
 

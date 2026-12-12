@@ -20,6 +20,9 @@
         "notificationsEnabled": { "type": "boolean" },
         "autoFullScreen": { "type": "boolean" },
         "rgbCoverBackground": { "type": "boolean" },
+        "dolbyEnabled": { "type": "boolean" },
+        "spatialAudioEnabled": { "type": "boolean" },
+        "gaplessEnabled": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

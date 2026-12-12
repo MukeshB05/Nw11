@@ -308,6 +308,9 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
     audioEngine.setCrossfadeSeconds(settings.crossfadeSeconds);
     audioEngine.setEqBands(settings.eqBands);
+    audioEngine.setDolbyEnabled(settings.dolbyEnabled);
+    audioEngine.setSpatialAudioEnabled(settings.spatialAudioEnabled);
+    audioEngine.setGaplessEnabled(settings.gaplessEnabled);
   }, [settings]);
 
   // Persist local fallbacks
@@ -700,6 +703,56 @@ export default function App() {
     playNextRef.current = playNext;
     playPrevRef.current = playPrev;
   }, [playNext, playPrev]);
+
+  // Standby-deck Gapless preload for next queued track when crossfade is off
+  useEffect(() => {
+    if (!currentTrack || !settings.gaplessEnabled || settings.crossfadeSeconds > 0 || shuffle) {
+      return;
+    }
+    if (repeatMode === 'one') {
+      const url = getBestStreamUrl(currentTrack, settings.streamingQuality);
+      if (url) audioEngine.preloadNextUrl(url);
+      return;
+    }
+    const curIdx = queue.findIndex((t) => t.id === currentTrack.id);
+    if (curIdx < 0) return;
+    let nextIdx = curIdx + 1;
+    if (nextIdx >= queue.length) {
+      if (repeatMode === 'all' && queue.length > 0) nextIdx = 0;
+      else return;
+    }
+    const nextTrack = queue[nextIdx];
+    if (!nextTrack) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const resolved = await ensureTrackStreamable(nextTrack);
+        const offlineUrl = await getOfflineTrackBlobUrl(resolved.id);
+        const targetTrack: Track = offlineUrl
+          ? { ...resolved, streamUrls: { ...resolved.streamUrls, localBlobUrl: offlineUrl } }
+          : resolved;
+        const nextUrl = getBestStreamUrl(targetTrack, settings.streamingQuality);
+        if (!cancelled && nextUrl) {
+          audioEngine.preloadNextUrl(nextUrl);
+        }
+      } catch {
+        // Ignore background preload failures
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentTrack,
+    queue,
+    repeatMode,
+    shuffle,
+    settings.gaplessEnabled,
+    settings.crossfadeSeconds,
+    settings.streamingQuality,
+  ]);
 
   // Wire audio engine callbacks
   useEffect(() => {
@@ -1163,6 +1216,18 @@ export default function App() {
           userPhotoUrl={user?.photoURL}
           offlineCount={offlineRecords.length}
           wakeLockActive={wakeLockStatus === 'Active'}
+          dolbyEnabled={settings.dolbyEnabled}
+          spatialAudioEnabled={settings.spatialAudioEnabled}
+          onToggleDolby={() => {
+            const nextVal = !settings.dolbyEnabled;
+            handleUpdateSettings({ dolbyEnabled: nextVal });
+            showToast(`Dolby Audio ${nextVal ? 'ON' : 'OFF'}`);
+          }}
+          onToggleSpatialAudio={() => {
+            const nextVal = !settings.spatialAudioEnabled;
+            handleUpdateSettings({ spatialAudioEnabled: nextVal });
+            showToast(`Spatial Audio Surround ${nextVal ? 'ON' : 'OFF'}`);
+          }}
         />
 
         {/* Main Viewport */}
@@ -2331,10 +2396,10 @@ export default function App() {
 
                   <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs cursor-pointer hover:opacity-90 whitespace-nowrap shrink-0 self-start sm:self-auto">
                     <FolderUp size={15} />
-                    <span>Import Local FLAC / WAV / MP3</span>
+                    <span>Import Local FLAC / Dolby / MP3</span>
                     <input
                       type="file"
-                      accept="audio/*,.flac,.wav,.mp3,.m4a,.aac,.ogg"
+                      accept="audio/*,.flac,.wav,.mp3,.m4a,.mp4,.aac,.ogg,.ec3,.ac4,.thd,.mlp"
                       multiple
                       onChange={handleImportLocalAudioFiles}
                       className="hidden"
@@ -2490,6 +2555,9 @@ export default function App() {
                 eqBands={settings.eqBands}
                 crossfadeSeconds={settings.crossfadeSeconds}
                 isPlaying={isPlaying}
+                dolbyEnabled={settings.dolbyEnabled}
+                spatialAudioEnabled={settings.spatialAudioEnabled}
+                gaplessEnabled={settings.gaplessEnabled}
                 onChangePreset={(presetId, bands) =>
                   handleUpdateSettings({ eqPreset: presetId, eqBands: bands })
                 }
@@ -2499,6 +2567,21 @@ export default function App() {
                   handleUpdateSettings({ eqPreset: 'custom', eqBands: nextBands });
                 }}
                 onChangeCrossfade={(sec) => handleUpdateSettings({ crossfadeSeconds: sec })}
+                onToggleDolby={() => {
+                  const nextVal = !settings.dolbyEnabled;
+                  handleUpdateSettings({ dolbyEnabled: nextVal });
+                  showToast(`Dolby Audio ${nextVal ? 'ON' : 'OFF'}`);
+                }}
+                onToggleSpatialAudio={() => {
+                  const nextVal = !settings.spatialAudioEnabled;
+                  handleUpdateSettings({ spatialAudioEnabled: nextVal });
+                  showToast(`Spatial Audio Surround ${nextVal ? 'ON' : 'OFF'}`);
+                }}
+                onToggleGapless={() => {
+                  const nextVal = !settings.gaplessEnabled;
+                  handleUpdateSettings({ gaplessEnabled: nextVal });
+                  showToast(`Gapless Playback ${nextVal ? 'ON' : 'OFF'}`);
+                }}
               />
             )}
 

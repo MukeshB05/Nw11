@@ -178,6 +178,9 @@ export async function ensureUserProfile(user: User, localSettings: UserSettings)
         notificationsEnabled: Boolean(localSettings.notificationsEnabled),
         autoFullScreen: Boolean(localSettings.autoFullScreen),
         rgbCoverBackground: Boolean(localSettings.rgbCoverBackground),
+        dolbyEnabled: Boolean(localSettings.dolbyEnabled),
+        spatialAudioEnabled: Boolean(localSettings.spatialAudioEnabled),
+        gaplessEnabled: Boolean(localSettings.gaplessEnabled),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -198,6 +201,9 @@ export async function ensureUserProfile(user: User, localSettings: UserSettings)
       notificationsEnabled: typeof data.notificationsEnabled === 'boolean' ? data.notificationsEnabled : localSettings.notificationsEnabled,
       autoFullScreen: typeof data.autoFullScreen === 'boolean' ? data.autoFullScreen : localSettings.autoFullScreen,
       rgbCoverBackground: typeof data.rgbCoverBackground === 'boolean' ? data.rgbCoverBackground : localSettings.rgbCoverBackground,
+      dolbyEnabled: typeof data.dolbyEnabled === 'boolean' ? data.dolbyEnabled : localSettings.dolbyEnabled,
+      spatialAudioEnabled: typeof data.spatialAudioEnabled === 'boolean' ? data.spatialAudioEnabled : localSettings.spatialAudioEnabled,
+      gaplessEnabled: typeof data.gaplessEnabled === 'boolean' ? data.gaplessEnabled : localSettings.gaplessEnabled,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -220,6 +226,9 @@ export async function saveCloudSettings(uid: string, settings: UserSettings): Pr
       notificationsEnabled: Boolean(settings.notificationsEnabled),
       autoFullScreen: Boolean(settings.autoFullScreen),
       rgbCoverBackground: Boolean(settings.rgbCoverBackground),
+      dolbyEnabled: Boolean(settings.dolbyEnabled),
+      spatialAudioEnabled: Boolean(settings.spatialAudioEnabled),
+      gaplessEnabled: Boolean(settings.gaplessEnabled),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

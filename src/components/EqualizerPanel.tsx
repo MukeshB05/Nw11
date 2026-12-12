@@ -1,16 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
-import { RotateCcw, Sliders } from 'lucide-react';
+import {
+  AudioWaveform,
+  CheckCircle2,
+  Cpu,
+  Disc3,
+  Info,
+  RotateCcw,
+  Sliders,
+  Speaker,
+} from 'lucide-react';
 import { EQ_LABELS, EQ_PRESETS } from '../lib/constants';
 import { audioEngine } from '../lib/audioEngine';
+import { AudioCapabilityReport, probeAudioCapabilities } from '../lib/audioCapabilities';
 
 interface EqualizerPanelProps {
   eqPreset: string;
   eqBands: number[];
   crossfadeSeconds: number;
   isPlaying: boolean;
+  dolbyEnabled: boolean;
+  spatialAudioEnabled: boolean;
+  gaplessEnabled: boolean;
   onChangePreset: (presetId: string, bands: number[]) => void;
   onChangeBand: (index: number, value: number) => void;
   onChangeCrossfade: (seconds: number) => void;
+  onToggleDolby: () => void;
+  onToggleSpatialAudio: () => void;
+  onToggleGapless: () => void;
 }
 
 export function EqualizerPanel({
@@ -18,16 +34,34 @@ export function EqualizerPanel({
   eqBands,
   crossfadeSeconds,
   isPlaying,
+  dolbyEnabled,
+  spatialAudioEnabled,
+  gaplessEnabled,
   onChangePreset,
   onChangeBand,
   onChangeCrossfade,
+  onToggleDolby,
+  onToggleSpatialAudio,
+  onToggleGapless,
 }: EqualizerPanelProps) {
   const [preamp, setPreamp] = useState(0);
+  const [capabilities, setCapabilities] = useState<AudioCapabilityReport | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     audioEngine.setPreamp(preamp);
   }, [preamp]);
+
+  useEffect(() => {
+    let active = true;
+    const hwInfo = audioEngine.getHardwareChannelInfo();
+    probeAudioCapabilities(hwInfo.maxChannelCount > 2 ? hwInfo : undefined).then((report) => {
+      if (active) setCapabilities(report);
+    });
+    return () => {
+      active = false;
+    };
+  }, [spatialAudioEnabled]);
 
   useEffect(() => {
     let rafId = 0;
@@ -86,7 +120,7 @@ export function EqualizerPanel({
             Studio Equalizer &amp; Acoustics
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Real-time 10-band Web Audio parametric contour with crossfade calibration
+            Real-time 10-band Web Audio parametric contour, Dolby DSP, Spatial Surround, and Gapless engine
           </p>
         </div>
 
@@ -102,6 +136,176 @@ export function EqualizerPanel({
           <span>Reset Flat</span>
         </button>
       </div>
+
+      {/* Dolby Audio, Spatial Surround & Gapless Playback Controls */}
+      <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
+              <AudioWaveform size={18} className="text-[var(--accent-hex)]" />
+              <span>Dolby Audio, Spatial Surround &amp; Gapless</span>
+            </h2>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Real-time Web Audio mastering DSP paired with live browser/OS codec detection
+            </p>
+          </div>
+          {capabilities && (
+            <span className="text-xs font-mono-tabular text-zinc-300 px-3 py-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] self-start sm:self-auto">
+              Output: {capabilities.surroundHardwareDetected
+                ? `${capabilities.activeChannelCount}.1 / ${capabilities.maxChannelCount}ch Surround`
+                : '2.0 Stereo / Binaural'}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* Dolby Option */}
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-white flex items-center gap-1.5">
+                  <AudioWaveform size={15} className="text-[var(--accent-hex)]" />
+                  Dolby Option
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={dolbyEnabled}
+                  onClick={onToggleDolby}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors min-h-[32px] ${
+                    dolbyEnabled
+                      ? 'bg-[var(--accent-hex)] text-zinc-950'
+                      : 'bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14]'
+                  }`}
+                >
+                  {dolbyEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Applies Dolby-style dynamic leveling &amp; acoustic contour (90 Hz warmth + 9.5 kHz clarity), plus native E-AC-3 / AC-4 / TrueHD pass-through when supported by your OS or TV/AVR.
+              </p>
+            </div>
+          </div>
+
+          {/* Spatial Audio Surround Sound */}
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-white flex items-center gap-1.5">
+                  <Speaker size={15} className="text-[var(--accent-hex)]" />
+                  Spatial Audio
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={spatialAudioEnabled}
+                  onClick={onToggleSpatialAudio}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors min-h-[32px] ${
+                    spatialAudioEnabled
+                      ? 'bg-[var(--accent-hex)] text-zinc-950'
+                      : 'bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14]'
+                  }`}
+                >
+                  {spatialAudioEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Surround Sound mid/side stereo stage expansion above 180 Hz with early ambient reflections and automatic multi-channel routing on 5.1/7.1 hardware.
+              </p>
+            </div>
+          </div>
+
+          {/* Gapless Playback */}
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-white flex items-center gap-1.5">
+                  <Disc3 size={15} className="text-[var(--accent-hex)]" />
+                  Gapless Playback
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={gaplessEnabled}
+                  onClick={onToggleGapless}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors min-h-[32px] ${
+                    gaplessEnabled
+                      ? 'bg-[var(--accent-hex)] text-zinc-950'
+                      : 'bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14]'
+                  }`}
+                >
+                  {gaplessEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Pre-buffers the next track on the standby deck for seamless gapless transitions (active when Crossfade is set to Off / 0s).
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Info Banner explaining OS / TV / AVR vs Browser Codec Pipeline */}
+        <div className="rounded-xl bg-black/35 border border-white/[0.07] p-3.5 flex items-start gap-3">
+          <Info size={16} className="text-[var(--accent-hex)] shrink-0 mt-0.5" />
+          <p className="text-xs text-zinc-300 leading-relaxed">
+            <strong className="text-white">Dolby Audio Pipeline Note:</strong> Dolby Digital Plus (E-AC-3), Dolby AC-4 (Level 3 &amp; Level 4), and Dolby TrueHD bitstreams are decoded natively only when exposed by your OS, Smart TV, or HDMI/AVR receiver; online catalog MP3/AAC streams use Dreamly5&apos;s real-time Web Audio Dolby &amp; Surround DSP. You can also import local <span className="font-mono-tabular text-zinc-200">.ec3, .ac4, .thd, .mlp, .mp4, .flac</span> files in Offline &amp; Lossless.
+          </p>
+        </div>
+
+        {/* Live Browser Codec Support Matrix */}
+        <div className="space-y-2.5">
+          <p className="text-xs font-medium text-zinc-400 flex items-center gap-1.5">
+            <Cpu size={13} className="text-[var(--accent-hex)]" />
+            <span>Live Browser &amp; Device Decoder Support Check</span>
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {capabilities ? (
+              capabilities.codecs.map((codec) => (
+                <div
+                  key={codec.id}
+                  className="rounded-xl bg-white/[0.025] border border-white/[0.07] px-3.5 py-2.5 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white truncate">{codec.label}</span>
+                    <span
+                      className={`text-[10px] font-mono-tabular px-2 py-0.5 rounded shrink-0 ${
+                        codec.supported
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-zinc-800 text-zinc-300 border border-white/[0.08]'
+                      }`}
+                    >
+                      {codec.supported ? 'Native' : 'OS / AVR'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 leading-snug">{codec.note}</p>
+                </div>
+              ))
+            ) : (
+              <div className="col-span-full text-xs text-zinc-500 py-2">
+                Probing device audio codecs...
+              </div>
+            )}
+
+            {/* Gapless Dual-Deck Engine Status */}
+            <div className="rounded-xl bg-white/[0.025] border border-white/[0.07] px-3.5 py-2.5 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white">Gapless Dual-Deck Buffer</span>
+                <span className="text-[10px] font-mono-tabular px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1">
+                  <CheckCircle2 size={10} />
+                  {gaplessEnabled
+                    ? crossfadeSeconds === 0
+                      ? 'Active'
+                      : 'Paused (Crossfade > 0s)'
+                    : 'Off'}
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-snug">
+                Standby deck pre-loads queued gapless E-AC-3, AC-4, FLAC, MP3, and AAC tracks before track end.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Presets Strip */}
       <div className="flex flex-wrap items-center gap-2">
@@ -205,7 +409,7 @@ export function EqualizerPanel({
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-white">Crossfade Transitions</span>
             <span className="text-xs font-mono-tabular text-zinc-300">
-              {crossfadeSeconds === 0 ? 'Off' : `${crossfadeSeconds}s`}
+              {crossfadeSeconds === 0 ? 'Off (Gapless)' : `${crossfadeSeconds}s`}
             </span>
           </div>
           <input
@@ -218,7 +422,7 @@ export function EqualizerPanel({
             className="w-full studio-slider"
           />
           <p className="text-xs text-zinc-500">
-            Smoothly blends the outgoing track into the next queued track.
+            Set to 0s (Off) for seamless Gapless Playback, or 1–12s for overlapping crossfade transitions.
           </p>
         </div>
       </div>

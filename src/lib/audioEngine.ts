@@ -16,12 +16,36 @@ class StudioAudioEngine {
   private gainA: GainNode | null = null;
   private gainB: GainNode | null = null;
   private preampNode: GainNode | null = null;
+
+  // Dolby Audio DSP Stage (dynamics leveling + presence contour)
+  private dolbyDryGain: GainNode | null = null;
+  private dolbyWetGain: GainNode | null = null;
+  private dolbyLowShelf: BiquadFilterNode | null = null;
+  private dolbyHighShelf: BiquadFilterNode | null = null;
+  private dolbyCompressor: DynamicsCompressorNode | null = null;
+  private dolbyOut: GainNode | null = null;
+
   private filters: BiquadFilterNode[] = [];
+
+  // Spatial Audio / Surround Sound Stage (M/S width + early reflections)
+  private spatialDryGain: GainNode | null = null;
+  private spatialWetGain: GainNode | null = null;
+  private spatialOut: GainNode | null = null;
+
   private analyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
   private isGraphConnected = false;
+
   private crossfadeSeconds = 4;
   private crossfadeTriggered = false;
+  private gaplessEnabled = true;
+  private gaplessTriggered = false;
+  private preloadedDeck: 'A' | 'B' | null = null;
+  private preloadedUrl: string | null = null;
+
+  private dolbyEnabled = false;
+  private spatialAudioEnabled = false;
+
   private volume = 1;
   private sleepRatio = 1;
   private eqBands: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -90,12 +114,23 @@ class StudioAudioEngine {
       ) {
         this.crossfadeTriggered = true;
         this.callbacks?.onCrossfadeTrigger();
+      } else if (
+        this.gaplessEnabled &&
+        this.crossfadeSeconds === 0 &&
+        dur > 2 &&
+        !this.crossfadeTriggered &&
+        !this.gaplessTriggered &&
+        dur - cur <= 0.08 &&
+        !audio.paused
+      ) {
+        this.gaplessTriggered = true;
+        this.callbacks?.onEnded();
       }
     });
 
     audio.addEventListener('ended', () => {
       if (this.activeDeck !== deckId) return;
-      if (!this.crossfadeTriggered) {
+      if (!this.crossfadeTriggered && !this.gaplessTriggered) {
         this.callbacks?.onEnded();
       }
     });
@@ -128,7 +163,9 @@ class StudioAudioEngine {
       return;
     }
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
 
       const srcA = this.ctx.createMediaElementSource(this.deckA);
@@ -142,6 +179,33 @@ class StudioAudioEngine {
       this.preampNode = this.ctx.createGain();
       this.preampNode.gain.value = Math.pow(10, this.preampDb / 20);
 
+      // --- Dolby Audio DSP stage ---
+      this.dolbyDryGain = this.ctx.createGain();
+      this.dolbyWetGain = this.ctx.createGain();
+      this.dolbyDryGain.gain.value = this.dolbyEnabled ? 0 : 1;
+      this.dolbyWetGain.gain.value = this.dolbyEnabled ? 1 : 0;
+
+      this.dolbyLowShelf = this.ctx.createBiquadFilter();
+      this.dolbyLowShelf.type = 'lowshelf';
+      this.dolbyLowShelf.frequency.value = 90;
+      this.dolbyLowShelf.gain.value = 2.2;
+
+      this.dolbyHighShelf = this.ctx.createBiquadFilter();
+      this.dolbyHighShelf.type = 'highshelf';
+      this.dolbyHighShelf.frequency.value = 9500;
+      this.dolbyHighShelf.gain.value = 2.5;
+
+      this.dolbyCompressor = this.ctx.createDynamicsCompressor();
+      this.dolbyCompressor.threshold.value = -18;
+      this.dolbyCompressor.knee.value = 18;
+      this.dolbyCompressor.ratio.value = 2.8;
+      this.dolbyCompressor.attack.value = 0.006;
+      this.dolbyCompressor.release.value = 0.16;
+
+      this.dolbyOut = this.ctx.createGain();
+      this.dolbyOut.gain.value = 1;
+
+      // --- 10-Band Parametric EQ ---
       this.filters = EQ_FREQUENCIES.map((freq, idx) => {
         const filter = this.ctx!.createBiquadFilter();
         filter.frequency.value = freq;
@@ -155,6 +219,51 @@ class StudioAudioEngine {
         return filter;
       });
 
+      // --- Spatial Audio / Surround Sound Stage ---
+      this.spatialDryGain = this.ctx.createGain();
+      this.spatialWetGain = this.ctx.createGain();
+      this.spatialDryGain.gain.value = this.spatialAudioEnabled ? 0 : 1;
+      this.spatialWetGain.gain.value = this.spatialAudioEnabled ? 1 : 0;
+      this.spatialOut = this.ctx.createGain();
+      this.spatialOut.gain.value = 1;
+
+      const spatialAnchorGain = this.ctx.createGain();
+      spatialAnchorGain.gain.value = 0.94;
+
+      const sideHighpass = this.ctx.createBiquadFilter();
+      sideHighpass.type = 'highpass';
+      sideHighpass.frequency.value = 180;
+
+      const splitter = this.ctx.createChannelSplitter(2);
+      const merger = this.ctx.createChannelMerger(2);
+
+      const widthPosL = this.ctx.createGain();
+      widthPosL.gain.value = 0.24;
+      const widthInvL = this.ctx.createGain();
+      widthInvL.gain.value = -0.24;
+
+      const widthPosR = this.ctx.createGain();
+      widthPosR.gain.value = 0.24;
+      const widthInvR = this.ctx.createGain();
+      widthInvR.gain.value = -0.24;
+
+      const delayL = this.ctx.createDelay(0.05);
+      delayL.delayTime.value = 0.013;
+      const delayR = this.ctx.createDelay(0.05);
+      delayR.delayTime.value = 0.019;
+
+      const ambLowpassL = this.ctx.createBiquadFilter();
+      ambLowpassL.type = 'lowpass';
+      ambLowpassL.frequency.value = 3200;
+      const ambLowpassR = this.ctx.createBiquadFilter();
+      ambLowpassR.type = 'lowpass';
+      ambLowpassR.frequency.value = 3200;
+
+      const ambGainL = this.ctx.createGain();
+      ambGainL.gain.value = 0.18;
+      const ambGainR = this.ctx.createGain();
+      ambGainR.gain.value = 0.18;
+
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 128;
       this.analyser.smoothingTimeConstant = 0.82;
@@ -163,19 +272,69 @@ class StudioAudioEngine {
       const gainVal = this.toPerceptualGain(this.volume * this.sleepRatio);
       this.masterGain.gain.value = gainVal;
 
+      // Wire Decks -> Preamp -> Dolby Stage
       srcA.connect(this.gainA);
       srcB.connect(this.gainB);
       this.gainA.connect(this.preampNode);
       this.gainB.connect(this.preampNode);
 
-      let prevNode: AudioNode = this.preampNode;
+      this.preampNode.connect(this.dolbyDryGain);
+      this.dolbyDryGain.connect(this.dolbyOut);
+
+      this.preampNode.connect(this.dolbyLowShelf);
+      this.dolbyLowShelf.connect(this.dolbyHighShelf);
+      this.dolbyHighShelf.connect(this.dolbyCompressor);
+      this.dolbyCompressor.connect(this.dolbyWetGain);
+      this.dolbyWetGain.connect(this.dolbyOut);
+
+      // Wire Dolby Out -> 10-Band EQ
+      let prevNode: AudioNode = this.dolbyOut;
       for (const f of this.filters) {
         prevNode.connect(f);
         prevNode = f;
       }
-      prevNode.connect(this.analyser);
+
+      // Wire EQ Out -> Spatial Audio Surround Stage
+      prevNode.connect(this.spatialDryGain);
+      this.spatialDryGain.connect(this.spatialOut);
+
+      prevNode.connect(spatialAnchorGain);
+      spatialAnchorGain.connect(this.spatialWetGain);
+
+      prevNode.connect(sideHighpass);
+      sideHighpass.connect(splitter);
+
+      // Mid/Side Stereo Widening above 180 Hz
+      splitter.connect(widthPosL, 0);
+      widthPosL.connect(merger, 0, 0);
+      splitter.connect(widthInvL, 0);
+      widthInvL.connect(merger, 0, 1);
+
+      splitter.connect(widthPosR, 1);
+      widthPosR.connect(merger, 0, 1);
+      splitter.connect(widthInvR, 1);
+      widthInvR.connect(merger, 0, 0);
+
+      // Damped Surround Early Reflections
+      splitter.connect(delayL, 0);
+      delayL.connect(ambLowpassL);
+      ambLowpassL.connect(ambGainL);
+      ambGainL.connect(merger, 0, 1);
+
+      splitter.connect(delayR, 1);
+      delayR.connect(ambLowpassR);
+      ambLowpassR.connect(ambGainR);
+      ambGainR.connect(merger, 0, 0);
+
+      merger.connect(this.spatialWetGain);
+      this.spatialWetGain.connect(this.spatialOut);
+
+      // Wire Spatial Out -> Analyser -> Master Gain -> Destination
+      this.spatialOut.connect(this.analyser);
       this.analyser.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
+
+      this.applyDestinationChannels();
 
       // Keep HTMLMediaElement volume at 1 when routed through Web Audio so masterGain controls volume universally
       try {
@@ -198,6 +357,20 @@ class StudioAudioEngine {
     }
   }
 
+  private applyDestinationChannels() {
+    if (!this.ctx) return;
+    try {
+      const maxCh = this.ctx.destination.maxChannelCount || 2;
+      if (this.spatialAudioEnabled && maxCh > 2) {
+        this.ctx.destination.channelCount = Math.min(6, maxCh);
+      } else {
+        this.ctx.destination.channelCount = 2;
+      }
+    } catch {
+      // Browser/OS may lock destination channelCount
+    }
+  }
+
   private toPerceptualGain(vol: number): number {
     const clamped = Math.max(0, Math.min(1, vol));
     if (clamped === 0) return 0;
@@ -213,7 +386,6 @@ class StudioAudioEngine {
     this.deckB.muted = isMuted;
 
     if (this.isGraphConnected && this.masterGain && this.ctx) {
-      // Keep element volumes at unity so Web Audio masterGain is the single source of truth on all browsers/devices
       try {
         if (this.deckA.volume !== 1) this.deckA.volume = 1;
         if (this.deckB.volume !== 1) this.deckB.volume = 1;
@@ -243,6 +415,30 @@ class StudioAudioEngine {
     }
   }
 
+  public preloadNextUrl(url: string | null) {
+    if (!url || !this.gaplessEnabled || this.crossfadeSeconds > 0) return;
+    const standbyId: 'A' | 'B' = this.activeDeck === 'A' ? 'B' : 'A';
+    const standbyDeck = standbyId === 'A' ? this.deckA : this.deckB;
+    const standbyGain = standbyId === 'A' ? this.gainA : this.gainB;
+
+    if (!standbyDeck.paused) return; // Do not interrupt an ongoing crossfade
+    if (this.preloadedDeck === standbyId && this.preloadedUrl === url) return;
+
+    try {
+      if (standbyGain && this.ctx) {
+        standbyGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      }
+      standbyDeck.src = url;
+      standbyDeck.preload = 'auto';
+      standbyDeck.load();
+      this.preloadedDeck = standbyId;
+      this.preloadedUrl = url;
+    } catch {
+      this.preloadedDeck = null;
+      this.preloadedUrl = null;
+    }
+  }
+
   public async playUrl(url: string, withCrossfade = false): Promise<void> {
     this.ensureAudioGraph();
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -251,17 +447,30 @@ class StudioAudioEngine {
 
     const prevActiveDeck = this.activeDeck;
     const outgoingDeck = prevActiveDeck === 'A' ? this.deckA : this.deckB;
-    const incomingId: 'A' | 'B' = withCrossfade
-      ? prevActiveDeck === 'A'
-        ? 'B'
-        : 'A'
-      : prevActiveDeck;
+
+    const canGaplessSwap =
+      !withCrossfade &&
+      this.gaplessEnabled &&
+      this.preloadedDeck !== null &&
+      this.preloadedDeck !== prevActiveDeck &&
+      this.preloadedUrl === url &&
+      (this.preloadedDeck === 'A' ? this.deckA : this.deckB).readyState >= 2;
+
+    const incomingId: 'A' | 'B' = canGaplessSwap
+      ? this.preloadedDeck!
+      : withCrossfade
+        ? prevActiveDeck === 'A'
+          ? 'B'
+          : 'A'
+        : prevActiveDeck;
+
     const incomingDeck = incomingId === 'A' ? this.deckA : this.deckB;
     const incomingGain = incomingId === 'A' ? this.gainA : this.gainB;
     const otherGain = incomingId === 'A' ? this.gainB : this.gainA;
     const outgoingGain = prevActiveDeck === 'A' ? this.gainA : this.gainB;
 
     this.crossfadeTriggered = false;
+    this.gaplessTriggered = false;
 
     if (!withCrossfade) {
       outgoingDeck.pause();
@@ -271,8 +480,21 @@ class StudioAudioEngine {
     }
 
     this.activeDeck = incomingId;
-    incomingDeck.src = url;
-    incomingDeck.load();
+
+    if (canGaplessSwap) {
+      if (incomingDeck.currentTime > 0.05) {
+        incomingDeck.currentTime = 0;
+      }
+      this.preloadedDeck = null;
+      this.preloadedUrl = null;
+    } else {
+      if (this.preloadedDeck === incomingId) {
+        this.preloadedDeck = null;
+        this.preloadedUrl = null;
+      }
+      incomingDeck.src = url;
+      incomingDeck.load();
+    }
 
     this.applyVolumeToOutputs();
 
@@ -351,6 +573,7 @@ class StudioAudioEngine {
     if (dur > 0) {
       const clamped = Math.max(0, Math.min(dur, seconds));
       deck.currentTime = clamped;
+      this.gaplessTriggered = false;
       return { position: clamped, duration: dur };
     }
     return { position: 0, duration: 0 };
@@ -387,6 +610,43 @@ class StudioAudioEngine {
 
   public setCrossfadeSeconds(sec: number) {
     this.crossfadeSeconds = Math.max(0, Math.min(12, sec));
+  }
+
+  public setDolbyEnabled(enabled: boolean) {
+    this.dolbyEnabled = Boolean(enabled);
+    if (this.ctx && this.dolbyDryGain && this.dolbyWetGain) {
+      const now = this.ctx.currentTime;
+      this.dolbyDryGain.gain.setTargetAtTime(this.dolbyEnabled ? 0 : 1, now, 0.025);
+      this.dolbyWetGain.gain.setTargetAtTime(this.dolbyEnabled ? 1 : 0, now, 0.025);
+    }
+  }
+
+  public setSpatialAudioEnabled(enabled: boolean) {
+    this.spatialAudioEnabled = Boolean(enabled);
+    if (this.ctx && this.spatialDryGain && this.spatialWetGain) {
+      const now = this.ctx.currentTime;
+      this.spatialDryGain.gain.setTargetAtTime(this.spatialAudioEnabled ? 0 : 1, now, 0.025);
+      this.spatialWetGain.gain.setTargetAtTime(this.spatialAudioEnabled ? 1 : 0, now, 0.025);
+      this.applyDestinationChannels();
+    }
+  }
+
+  public setGaplessEnabled(enabled: boolean) {
+    this.gaplessEnabled = Boolean(enabled);
+    if (!this.gaplessEnabled) {
+      this.preloadedDeck = null;
+      this.preloadedUrl = null;
+    }
+  }
+
+  public getHardwareChannelInfo(): { channelCount: number; maxChannelCount: number } {
+    if (!this.ctx) {
+      return { channelCount: 2, maxChannelCount: 2 };
+    }
+    return {
+      channelCount: this.ctx.destination.channelCount || 2,
+      maxChannelCount: Math.max(2, this.ctx.destination.maxChannelCount || 2),
+    };
   }
 
   public setEqBands(bands: number[]) {
