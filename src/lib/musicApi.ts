@@ -682,70 +682,374 @@ export async function fetchDynamicArtwork(title: string, artist: string): Promis
   }
 }
 
+function cleanLyricsQueryTitle(raw: string): string {
+  return decodeHtml(raw)
+    .replace(/\s*[\(\[]\s*(?:From|Feat\.?|Ft\.?|With|Original Motion Picture Soundtrack|Soundtrack|Lyrical|Audio|Video|Official)[^\)\]]*[\)\]]/gi, '')
+    .replace(/\s*-\s*(?:From\s+["']?[^"'-]+["']?|Single|EP|Soundtrack|Original Motion Picture Soundtrack).*$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripAllParentheticals(raw: string): string {
+  return cleanLyricsQueryTitle(raw)
+    .replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractLyricsArtists(artist: string, albumArtist?: string): string[] {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const raw of [artist, albumArtist]) {
+    if (!raw) continue;
+    const decoded = decodeHtml(raw);
+    const parts = decoded.split(/,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\//i);
+    for (const part of parts) {
+      const clean = part.replace(/\s+/g, ' ').trim();
+      if (!clean || clean.toLowerCase() === 'unknown artist') continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(clean);
+    }
+  }
+  return list;
+}
+
+function normalizeLyricsTokenText(text: string): string {
+  return decodeHtml(text)
+    .toLowerCase()
+    .replace(/[\u2018\u2019']/g, '')
+    .replace(/[^a-z0-9\u00c0-\u024f\u0900-\u0d7f\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface LrclibRawRecord {
+  id?: number;
+  trackName?: string;
+  artistName?: string;
+  albumName?: string;
+  duration?: number;
+  instrumental?: boolean;
+  plainLyrics?: string | null;
+  syncedLyrics?: string | null;
+}
+
+function scoreLrclibRecord(
+  record: LrclibRawRecord,
+  titleVariants: string[],
+  targetArtists: string[],
+  targetAlbum: string,
+  targetDuration: number
+): number {
+  const recTitleNorm = normalizeLyricsTokenText(record.trackName || '');
+  const recArtistNorm = normalizeLyricsTokenText(record.artistName || '');
+  const recAlbumNorm = normalizeLyricsTokenText(record.albumName || '');
+  if (!recTitleNorm) return -200;
+
+  let score = 0;
+
+  // 1. Title similarity
+  let bestTitleScore = -100;
+  for (const variant of titleVariants) {
+    const varNorm = normalizeLyricsTokenText(variant);
+    if (!varNorm) continue;
+    if (recTitleNorm === varNorm) {
+      bestTitleScore = Math.max(bestTitleScore, 55);
+    } else if (recTitleNorm.startsWith(varNorm) || varNorm.startsWith(recTitleNorm)) {
+      bestTitleScore = Math.max(bestTitleScore, 36);
+    } else if (recTitleNorm.includes(varNorm) || varNorm.includes(recTitleNorm)) {
+      bestTitleScore = Math.max(bestTitleScore, 26);
+    } else {
+      const varWords = varNorm.split(' ').filter((w) => w.length >= 2);
+      const recWords = new Set(recTitleNorm.split(' '));
+      if (varWords.length > 0) {
+        const hits = varWords.filter((w) => recWords.has(w)).length;
+        const ratio = hits / varWords.length;
+        if (ratio >= 0.75) bestTitleScore = Math.max(bestTitleScore, 20);
+        else if (ratio >= 0.5) bestTitleScore = Math.max(bestTitleScore, 6);
+      }
+    }
+  }
+  score += bestTitleScore;
+
+  // Penalize unintended edits/karaoke/covers unless target title asks for them
+  const combinedTargetTitle = titleVariants.join(' ').toLowerCase();
+  const noisyTags = ['karaoke', 'instrumental', 'sped up', 'slowed', 'nightcore', '8d', 'lo-fi', 'lofi', 'ringtone'];
+  for (const tag of noisyTags) {
+    if (recTitleNorm.includes(tag) && !combinedTargetTitle.includes(tag)) {
+      score -= 45;
+      break;
+    }
+  }
+
+  // 2. Artist overlap across all credited artists
+  let artistMatches = 0;
+  for (const a of targetArtists) {
+    const aNorm = normalizeLyricsTokenText(a);
+    if (!aNorm) continue;
+    if (recArtistNorm.includes(aNorm) || aNorm.includes(recArtistNorm)) {
+      artistMatches += 1;
+    } else {
+      const aTokens = aNorm.split(' ').filter((w) => w.length >= 3);
+      if (aTokens.length > 0 && aTokens.every((t) => recArtistNorm.includes(t))) {
+        artistMatches += 1;
+      }
+    }
+  }
+  const recDur = Number(record.duration || 0);
+  const durationDiff = targetDuration > 0 && recDur > 0 ? Math.abs(targetDuration - recDur) : null;
+
+  if (artistMatches > 0) {
+    score += 30 + Math.min(12, (artistMatches - 1) * 6);
+  } else if (targetArtists.length > 0) {
+    const albumNorm = normalizeLyricsTokenText(targetAlbum);
+    if (albumNorm && recAlbumNorm && (recAlbumNorm.includes(albumNorm) || albumNorm.includes(recAlbumNorm))) {
+      score += 12;
+    } else if (durationDiff !== null && durationDiff <= 5) {
+      score -= 12;
+    } else {
+      score -= 55;
+    }
+  }
+
+  // 3. Duration closeness
+  if (durationDiff !== null) {
+    if (durationDiff <= 3) score += 35;
+    else if (durationDiff <= 8) score += 20;
+    else if (durationDiff <= 15) score += 6;
+    else if (durationDiff > 55) score -= 70;
+    else if (durationDiff > 25) score -= 35;
+  }
+
+  // 4. Synced vs plain richness
+  const hasSynced =
+    typeof record.syncedLyrics === 'string' && /\[\d{1,3}:\d{2}/.test(record.syncedLyrics);
+  const hasPlain = typeof record.plainLyrics === 'string' && record.plainLyrics.trim().length > 0;
+  if (hasSynced) score += 60;
+  else if (hasPlain) score += 15;
+  else if (record.instrumental) score += 5;
+
+  return score;
+}
+
+function buildLyricsFromLrclibRecord(record: LrclibRawRecord): LyricsData {
+  const synced = record.syncedLyrics ? parseLrcString(record.syncedLyrics) : [];
+  const plain = record.plainLyrics
+    ? String(record.plainLyrics)
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+    : [];
+
+  return {
+    synced,
+    plain,
+    source: 'lrclib',
+    instrumental: Boolean(record.instrumental),
+    matchedTrackName: record.trackName || undefined,
+    matchedArtistName: record.artistName || undefined,
+  };
+}
+
 export function parseLrcString(lrc: string): LyricsLine[] {
-  const lines: LyricsLine[] = [];
-  const regex = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
-  for (const rawLine of lrc.split('\n')) {
-    const matches = [...rawLine.matchAll(regex)];
-    const text = rawLine.replace(regex, '').trim();
-    if (!text) continue;
+  if (!lrc) return [];
+
+  let offsetMs = 0;
+  const offsetMatch = lrc.match(/\[offset:\s*([+-]?\d+)\s*\]/i);
+  if (offsetMatch) {
+    const parsedOffset = parseInt(offsetMatch[1], 10);
+    if (Number.isFinite(parsedOffset)) offsetMs = parsedOffset;
+  }
+
+  const rawTimed: Array<{ time: number; text: string }> = [];
+  const timestampRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+
+  for (const rawLine of lrc.replace(/\r\n/g, '\n').split('\n')) {
+    const matches = [...rawLine.matchAll(timestampRegex)];
+    if (matches.length === 0) continue;
+
+    // Strip line timestamps and any enhanced-LRC inline word timestamps like <01:12.34>
+    const cleanText = rawLine
+      .replace(timestampRegex, '')
+      .replace(/<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
     for (const m of matches) {
       const mins = parseInt(m[1], 10);
       const secs = parseInt(m[2], 10);
       const frac = m[3] ? parseInt(m[3].padEnd(3, '0').slice(0, 3), 10) / 1000 : 0;
-      lines.push({ time: mins * 60 + secs + frac, text });
+      const adjusted = Math.max(0, mins * 60 + secs + frac - offsetMs / 1000);
+      rawTimed.push({ time: adjusted, text: cleanText });
     }
   }
-  return lines.sort((a, b) => a.time - b.time);
-}
 
-export async function fetchTrackLyrics(track: Track): Promise<LyricsData> {
-  const cleanTitle = track.title.replace(/\s*\(From\s*["'][^"']+["']\)/gi, '').replace(/\s*\([^)]*\)/g, '').trim();
-  const primaryArtist = track.artist.split(',')[0]?.trim() || '';
+  rawTimed.sort((a, b) => a.time - b.time);
 
-  // 1. Try lrclib /api/get
-  try {
-    const params = new URLSearchParams({
-      track_name: cleanTitle,
-      artist_name: primaryArtist,
-    });
-    if (track.album) params.set('album_name', track.album);
-    if (track.duration > 0) params.set('duration', String(Math.round(track.duration)));
-
-    const res = await fetch(`${LYRICS_API_BASE_URL}/get?${params.toString()}`);
-    if (res.ok) {
-      const d = await res.json();
-      const synced = d.syncedLyrics ? parseLrcString(d.syncedLyrics) : [];
-      const plain = d.plainLyrics ? String(d.plainLyrics).split('\n').filter(Boolean) : [];
-      if (synced.length > 0 || plain.length > 0 || d.instrumental) {
-        return { synced, plain, source: 'lrclib', instrumental: Boolean(d.instrumental) };
-      }
-    }
-  } catch {
-    // continue to search
-  }
-
-  // 2. Try lrclib /api/search
-  try {
-    const q = `${cleanTitle} ${primaryArtist}`.trim();
-    const res = await fetch(`${LYRICS_API_BASE_URL}/search?q=${encodeURIComponent(q)}`);
-    if (res.ok) {
-      const arr = await res.json();
-      if (Array.isArray(arr) && arr.length > 0) {
-        const best = arr.find((x: any) => x.syncedLyrics) || arr[0];
-        const synced = best.syncedLyrics ? parseLrcString(best.syncedLyrics) : [];
-        const plain = best.plainLyrics ? String(best.plainLyrics).split('\n').filter(Boolean) : [];
-        if (synced.length > 0 || plain.length > 0) {
-          return { synced, plain, source: 'lrclib', instrumental: Boolean(best.instrumental) };
+  // Filter empty lines cleanly, preserving genuine mid-song instrumental breaks (>= 6s gap)
+  const result: LyricsLine[] = [];
+  for (let i = 0; i < rawTimed.length; i++) {
+    const cur = rawTimed[i];
+    if (!cur.text) {
+      if (result.length === 0) continue;
+      let nextTextTime: number | null = null;
+      for (let j = i + 1; j < rawTimed.length; j++) {
+        if (rawTimed[j].text) {
+          nextTextTime = rawTimed[j].time;
+          break;
         }
       }
+      if (
+        nextTextTime !== null &&
+        nextTextTime - cur.time >= 6 &&
+        result[result.length - 1].text !== '♪'
+      ) {
+        result.push({ time: cur.time, text: '♪' });
+      }
+      continue;
     }
+
+    const prev = result[result.length - 1];
+    if (prev && Math.abs(prev.time - cur.time) < 0.05 && prev.text === cur.text) {
+      continue;
+    }
+    result.push({ time: cur.time, text: cur.text });
+  }
+
+  return result;
+}
+
+async function fetchLrclibGet(params: URLSearchParams): Promise<LrclibRawRecord | null> {
+  try {
+    const res = await fetch(`${LYRICS_API_BASE_URL}/get?${params.toString()}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as LrclibRawRecord;
+    return data && (data.syncedLyrics || data.plainLyrics || data.instrumental) ? data : null;
   } catch {
-    // continue to Saavn lyrics fallback
+    return null;
+  }
+}
+
+async function fetchLrclibSearch(params: URLSearchParams): Promise<LrclibRawRecord[]> {
+  try {
+    const res = await fetch(`${LYRICS_API_BASE_URL}/search?${params.toString()}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchTrackLyrics(
+  track: Track,
+  customQuery?: { title?: string; artist?: string }
+): Promise<LyricsData> {
+  const rawTitle = decodeHtml(customQuery?.title ?? track.title);
+  const cleanTitle = cleanLyricsQueryTitle(rawTitle) || rawTitle;
+  const coreTitle = stripAllParentheticals(rawTitle) || cleanTitle;
+  const titleVariants = Array.from(new Set([cleanTitle, coreTitle, rawTitle].filter(Boolean)));
+
+  const targetArtists = customQuery?.artist?.trim()
+    ? extractLyricsArtists(customQuery.artist)
+    : extractLyricsArtists(track.artist, track.albumArtist);
+  const primaryArtist = targetArtists[0] || '';
+  const cleanAlbum = cleanLyricsQueryTitle(track.album || '');
+  const targetDuration = track.duration > 0 ? Math.round(track.duration) : 0;
+
+  let fallbackPlainCandidate: LrclibRawRecord | null = null;
+
+  // 1. Try https://lrclib.net/api/get (strict metadata first, then relaxed without album/duration)
+  if (cleanTitle && primaryArtist) {
+    if (cleanAlbum && targetDuration > 0) {
+      const strictParams = new URLSearchParams({
+        track_name: cleanTitle,
+        artist_name: primaryArtist,
+        album_name: cleanAlbum,
+        duration: String(targetDuration),
+      });
+      const hit = await fetchLrclibGet(strictParams);
+      if (hit) {
+        const built = buildLyricsFromLrclibRecord(hit);
+        if (built.synced.length > 0) return built;
+        if (built.plain.length > 0 || built.instrumental) fallbackPlainCandidate = hit;
+      }
+    }
+
+    const relaxedParams = new URLSearchParams({
+      track_name: coreTitle || cleanTitle,
+      artist_name: primaryArtist,
+    });
+    const relaxedHit = await fetchLrclibGet(relaxedParams);
+    if (relaxedHit) {
+      const built = buildLyricsFromLrclibRecord(relaxedHit);
+      if (built.synced.length > 0) return built;
+      if (!fallbackPlainCandidate && (built.plain.length > 0 || built.instrumental)) {
+        fallbackPlainCandidate = relaxedHit;
+      }
+    }
+  }
+
+  // 2. Try https://lrclib.net/api/search across structured & general queries and pick highest-scoring match
+  const candidatePool = new Map<string, LrclibRawRecord>();
+  const addCandidates = (records: LrclibRawRecord[]) => {
+    for (const r of records) {
+      const key = r.id ? String(r.id) : `${r.trackName || ''}|${r.artistName || ''}|${r.duration || 0}`;
+      if (!candidatePool.has(key)) candidatePool.set(key, r);
+    }
+  };
+
+  if (coreTitle && primaryArtist) {
+    const structured = await fetchLrclibSearch(
+      new URLSearchParams({ track_name: coreTitle, artist_name: primaryArtist })
+    );
+    addCandidates(structured);
+  }
+
+  const hasSyncedInPool = () =>
+    Array.from(candidatePool.values()).some((r) => typeof r.syncedLyrics === 'string' && r.syncedLyrics.trim());
+
+  if (!hasSyncedInPool() && coreTitle) {
+    const q = primaryArtist ? `${coreTitle} ${primaryArtist}` : coreTitle;
+    const general = await fetchLrclibSearch(new URLSearchParams({ q }));
+    addCandidates(general);
+  }
+
+  // Regional songs often list composer first while LRCLIB lists singer; try title-only search and filter by duration/title
+  if (!hasSyncedInPool() && coreTitle) {
+    const byTitle = await fetchLrclibSearch(new URLSearchParams({ track_name: coreTitle }));
+    addCandidates(byTitle);
+  }
+
+  if (fallbackPlainCandidate) {
+    addCandidates([fallbackPlainCandidate]);
+  }
+
+  if (candidatePool.size > 0) {
+    let bestRecord: LrclibRawRecord | null = null;
+    let bestScore = -Infinity;
+
+    for (const rec of candidatePool.values()) {
+      const s = scoreLrclibRecord(rec, titleVariants, targetArtists, cleanAlbum, targetDuration);
+      if (s > bestScore) {
+        bestScore = s;
+        bestRecord = rec;
+      }
+    }
+
+    if (bestRecord && bestScore >= 25) {
+      const built = buildLyricsFromLrclibRecord(bestRecord);
+      if (built.synced.length > 0 || built.plain.length > 0 || built.instrumental) {
+        return built;
+      }
+    }
   }
 
   // 3. Fallback to dreamly5api /songs/{id}/lyrics
-  if (!track.isLocal) {
+  if (!track.isLocal && !customQuery) {
     try {
       const res = await fetch(`${MUSIC_API_BASE_URL}/songs/${encodeURIComponent(track.id)}/lyrics`);
       if (res.ok) {
@@ -755,9 +1059,11 @@ export async function fetchTrackLyrics(track: Track): Promise<LyricsData> {
           const plain = rawLyrics
             .replace(/<br\s*\/?>/gi, '\n')
             .split('\n')
-            .map((l: string) => l.trim())
+            .map((l: string) => decodeHtml(l))
             .filter(Boolean);
-          return { synced: [], plain, source: 'saavn' };
+          if (plain.length > 0) {
+            return { synced: [], plain, source: 'saavn' };
+          }
         }
       }
     } catch {

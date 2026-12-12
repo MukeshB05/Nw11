@@ -126,6 +126,8 @@ export interface LyricsData {
   plain: string[];
   source: 'lrclib' | 'saavn' | 'none';
   instrumental?: boolean;
+  matchedTrackName?: string;
+  matchedArtistName?: string;
 }
 
 export interface EqPreset {

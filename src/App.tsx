@@ -247,6 +247,7 @@ export default function App() {
   // Lyrics State
   const [lyrics, setLyrics] = useState<LyricsData>({ synced: [], plain: [], source: 'none' });
   const [lyricsLoading, setLyricsLoading] = useState(false);
+  const lyricsRequestIdRef = useRef(0);
 
   // Sleep Timer State
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
@@ -617,6 +618,31 @@ export default function App() {
     handleLoadMoreRegionalPlaylists,
   ]);
 
+  const loadLyricsForTrack = useCallback(
+    (trackToLoad: Track, customQuery?: { title?: string; artist?: string }) => {
+      const reqId = ++lyricsRequestIdRef.current;
+      setLyrics({ synced: [], plain: [], source: 'none' });
+      setLyricsLoading(true);
+      fetchTrackLyrics(trackToLoad, customQuery)
+        .then((lrc) => {
+          if (lyricsRequestIdRef.current !== reqId) return;
+          if (currentTrackRef.current && currentTrackRef.current.id !== trackToLoad.id) return;
+          setLyrics(lrc);
+        })
+        .catch(() => {
+          if (lyricsRequestIdRef.current === reqId) {
+            setLyrics({ synced: [], plain: [], source: 'none' });
+          }
+        })
+        .finally(() => {
+          if (lyricsRequestIdRef.current === reqId) {
+            setLyricsLoading(false);
+          }
+        });
+    },
+    []
+  );
+
   // Play track core function
   const playTrack = useCallback(
     async (rawTrack: Track, nextQueue?: Track[], withCrossfade = false) => {
@@ -669,10 +695,7 @@ export default function App() {
       }
 
       // Fetch lyrics + smart recommendations in background
-      setLyricsLoading(true);
-      fetchTrackLyrics(playableTrack)
-        .then((lrc) => setLyrics(lrc))
-        .finally(() => setLyricsLoading(false));
+      loadLyricsForTrack(playableTrack);
 
       if (!playableTrack.isLocal) {
         fetchSmartRecommendations(playableTrack.id).then((recs) => {
@@ -680,7 +703,7 @@ export default function App() {
         });
       }
     },
-    [user, showToast]
+    [user, showToast, loadLyricsForTrack]
   );
 
   const playNext = useCallback(
@@ -2789,6 +2812,11 @@ export default function App() {
           onShare={handleShareTrack}
           onPlayQueueTrack={(tr) => playTrack(tr)}
           onOpenEqualizer={() => setActiveSection('equalizer')}
+          onRefreshLyrics={(customQuery) => {
+            if (currentTrackRef.current) {
+              loadLyricsForTrack(currentTrackRef.current, customQuery);
+            }
+          }}
         />
 
         {/* Album / Playlist Detail Modal */}

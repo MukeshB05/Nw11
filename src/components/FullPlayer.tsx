@@ -14,6 +14,10 @@ import {
   Disc3,
   Maximize2,
   Minimize2,
+  RefreshCw,
+  Search,
+  Minus,
+  Plus,
 } from 'lucide-react';
 import { LyricsData, Track } from '../types/music';
 import { audioEngine, formatTime } from '../lib/audioEngine';
@@ -54,6 +58,7 @@ interface FullPlayerProps {
   onShare: (track: Track) => void;
   onPlayQueueTrack: (track: Track) => void;
   onOpenEqualizer: () => void;
+  onRefreshLyrics?: (customQuery?: { title?: string; artist?: string }) => void;
 }
 
 type FullViewMode = 'cover' | 'lyrics' | 'queue';
@@ -91,9 +96,15 @@ export function FullPlayer({
   onShare,
   onPlayQueueTrack,
   onOpenEqualizer,
+  onRefreshLyrics,
 }: FullPlayerProps) {
   const [viewMode, setViewMode] = useState<FullViewMode>('cover');
   const [autoScroll, setAutoScroll] = useState(true);
+  const [syncOffsetSec, setSyncOffsetSec] = useState(0);
+  const [liveTime, setLiveTime] = useState(currentTime);
+  const [showManualSearch, setShowManualSearch] = useState(false);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualArtist, setManualArtist] = useState('');
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
   const [coverRgb, setCoverRgb] = useState<CoverRgbPalette>({
@@ -169,12 +180,31 @@ export function FullPlayer({
     }
   };
 
-  // Active synced lyric index
+  // Keep liveTime synced with prop updates (seeks / pause / initial load)
+  useEffect(() => {
+    setLiveTime(currentTime);
+  }, [currentTime]);
+
+  // High-precision 75ms playback clock while viewing synchronized lyrics for instant word/line response
+  useEffect(() => {
+    if (!isOpen || viewMode !== 'lyrics' || !isPlaying || lyrics.synced.length === 0) return;
+    const id = window.setInterval(() => {
+      const pos = audioEngine.getPosition().position;
+      if (Number.isFinite(pos)) {
+        setLiveTime(pos);
+      }
+    }, 75);
+    return () => window.clearInterval(id);
+  }, [isOpen, viewMode, isPlaying, lyrics.synced.length]);
+
+  const effectiveSyncedTime = Math.max(0, liveTime + syncOffsetSec);
+
+  // Active synced lyric index (-1 during instrumental intro before first timestamp)
   const activeSyncedIdx = (() => {
     if (lyrics.synced.length === 0) return -1;
-    let idx = 0;
+    let idx = -1;
     for (let i = 0; i < lyrics.synced.length; i++) {
-      if (currentTime >= lyrics.synced[i].time - 0.15) idx = i;
+      if (effectiveSyncedTime >= lyrics.synced[i].time - 0.12) idx = i;
       else break;
     }
     return idx;
@@ -187,8 +217,12 @@ export function FullPlayer({
     return Math.floor(ratio * lyrics.plain.length);
   })();
 
-  // Reset lyrics scroll to top on track change
+  // Reset lyrics scroll, sync offset, and manual search fields on track change
   useEffect(() => {
+    setSyncOffsetSec(0);
+    setShowManualSearch(false);
+    setManualTitle(track?.title || '');
+    setManualArtist(track?.artist?.split(',')[0]?.trim() || '');
     if (lyricsScrollRef.current) {
       lyricsScrollRef.current.scrollTo({ top: 0 });
     }
@@ -198,10 +232,17 @@ export function FullPlayer({
   useEffect(() => {
     if (!isOpen || !autoScroll || viewMode !== 'lyrics') return;
     const container = lyricsScrollRef.current;
+    if (!container) return;
+
+    if (lyrics.synced.length > 0 && activeSyncedIdx === -1) {
+      container.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     const targetEl =
       lyrics.synced.length > 0 ? activeLyricRef.current : activePlainRef.current;
 
-    if (!container || !targetEl) return;
+    if (!targetEl) return;
 
     const containerRect = container.getBoundingClientRect();
     const targetRect = targetEl.getBoundingClientRect();
@@ -628,54 +669,163 @@ export function FullPlayer({
         <div className="relative z-10 flex-1 flex flex-col min-h-0 px-4 sm:px-6 lg:px-8 pt-3 pb-4 max-w-4xl w-full mx-auto gap-3">
           {/* Main Centered Panel */}
           <div className="flex-1 min-h-0 glass-panel rounded-2xl flex flex-col overflow-hidden">
-            {/* Compact Track Strip + Auto-Scroll Control */}
-            <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-white/[0.08] shrink-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <ArtworkImage
-                  src={track.artworkSmall || track.artwork}
-                  alt={track.title}
-                  className="w-10 h-10 rounded-lg ring-1 ring-white/15 shrink-0"
-                  iconSize={16}
-                />
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white truncate">{track.title}</p>
-                  <p className="text-xs text-zinc-400 truncate">
-                    {track.artist}
-                    {viewMode === 'lyrics' && (
+            {/* Compact Track Strip + Sync Calibration / Auto-Scroll / LRCLIB Search */}
+            <div className="border-b border-white/[0.08] shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-5 py-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <ArtworkImage
+                    src={track.artworkSmall || track.artwork}
+                    alt={track.title}
+                    className="w-10 h-10 rounded-lg ring-1 ring-white/15 shrink-0"
+                    iconSize={16}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white truncate">{track.title}</p>
+                    <p className="text-xs text-zinc-400 truncate">
+                      {track.artist}
+                      {viewMode === 'lyrics' && (
+                        <>
+                          <span className="mx-1.5 text-zinc-600" aria-hidden="true">·</span>
+                          <span className="text-zinc-300">
+                            {lyricsLoading
+                              ? 'Searching LRCLIB...'
+                              : lyrics.synced.length > 0
+                              ? 'LRCLIB · Time-Synced'
+                              : lyrics.plain.length > 0
+                              ? lyrics.source === 'saavn'
+                                ? 'Catalog Lyrics'
+                                : 'LRCLIB · Lyrics'
+                              : lyrics.instrumental
+                              ? 'Instrumental'
+                              : 'No Lyrics'}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                {viewMode === 'lyrics' && (
+                  <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                    {lyrics.synced.length > 0 && (
+                      <div
+                        className="inline-flex items-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-[11px] font-mono-tabular"
+                        title="Adjust lyric timing offset"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSyncOffsetSec((v) => Math.max(-10, Number((v - 0.5).toFixed(1))))}
+                          className="px-2 py-1.5 text-zinc-400 hover:text-white transition-colors"
+                          aria-label="Delay lyrics by 0.5 seconds"
+                          title="-0.5s"
+                        >
+                          <Minus size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSyncOffsetSec(0)}
+                          className={`px-1.5 py-1.5 min-w-[46px] text-center transition-colors ${
+                            syncOffsetSec !== 0 ? 'text-[var(--accent-hex)]' : 'text-zinc-400'
+                          }`}
+                          title="Reset timing offset"
+                        >
+                          {syncOffsetSec > 0 ? `+${syncOffsetSec.toFixed(1)}s` : `${syncOffsetSec.toFixed(1)}s`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSyncOffsetSec((v) => Math.min(10, Number((v + 0.5).toFixed(1))))}
+                          className="px-2 py-1.5 text-zinc-400 hover:text-white transition-colors"
+                          aria-label="Advance lyrics by 0.5 seconds"
+                          title="+0.5s"
+                        >
+                          <Plus size={12} />
+                        </button>
+                      </div>
+                    )}
+
+                    {hasAnyLyrics && (
+                      <button
+                        type="button"
+                        onClick={() => setAutoScroll((s) => !s)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                          autoScroll
+                            ? 'border-[var(--accent-hex)]/50 text-[var(--accent-hex)] bg-white/[0.08]'
+                            : 'border-white/[0.08] text-zinc-400 hover:text-white bg-white/[0.03]'
+                        }`}
+                      >
+                        Auto-Scroll: {autoScroll ? 'On' : 'Off'}
+                      </button>
+                    )}
+
+                    {onRefreshLyrics && (
                       <>
-                        <span className="mx-1.5 text-zinc-600" aria-hidden="true">·</span>
-                        <span className="text-zinc-400">
-                          {lyrics.synced.length > 0
-                            ? 'Time-Synced'
-                            : lyrics.plain.length > 0
-                            ? 'Lyrics'
-                            : 'No Lyrics'}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowManualSearch((v) => !v)}
+                          className={`p-1.5 rounded-lg border transition-colors ${
+                            showManualSearch
+                              ? 'border-[var(--accent-hex)]/50 text-[var(--accent-hex)] bg-white/[0.08]'
+                              : 'border-white/[0.08] text-zinc-400 hover:text-white bg-white/[0.03]'
+                          }`}
+                          title="Search LRCLIB manually"
+                          aria-label="Search LRCLIB manually"
+                        >
+                          <Search size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRefreshLyrics()}
+                          disabled={lyricsLoading}
+                          className="p-1.5 rounded-lg border border-white/[0.08] text-zinc-400 hover:text-white bg-white/[0.03] disabled:opacity-40 transition-colors"
+                          title="Reload lyrics from LRCLIB"
+                          aria-label="Reload lyrics from LRCLIB"
+                        >
+                          <RefreshCw size={14} className={lyricsLoading ? 'animate-spin' : ''} />
+                        </button>
                       </>
                     )}
-                  </p>
-                </div>
+                  </div>
+                )}
               </div>
 
-              {viewMode === 'lyrics' && hasAnyLyrics && (
-                <button
-                  type="button"
-                  onClick={() => setAutoScroll((s) => !s)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-                    autoScroll
-                      ? 'border-[var(--accent-hex)]/50 text-[var(--accent-hex)] bg-white/[0.08]'
-                      : 'border-white/[0.08] text-zinc-400 hover:text-white bg-white/[0.03]'
-                  }`}
+              {viewMode === 'lyrics' && showManualSearch && onRefreshLyrics && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!manualTitle.trim()) return;
+                    onRefreshLyrics({ title: manualTitle.trim(), artist: manualArtist.trim() });
+                    setShowManualSearch(false);
+                  }}
+                  className="px-4 sm:px-5 pb-3 pt-1 flex flex-col sm:flex-row gap-2"
                 >
-                  Auto-Scroll: {autoScroll ? 'On' : 'Off'}
-                </button>
+                  <input
+                    type="text"
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder="Song title..."
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white/[0.06] border border-white/[0.1] text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
+                  />
+                  <input
+                    type="text"
+                    value={manualArtist}
+                    onChange={(e) => setManualArtist(e.target.value)}
+                    placeholder="Artist (optional)..."
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white/[0.06] border border-white/[0.1] text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 rounded-lg bg-[var(--accent-hex)] text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity shrink-0"
+                  >
+                    Search LRCLIB
+                  </button>
+                </form>
               )}
             </div>
 
             {viewMode === 'lyrics' ? (
               <div
                 ref={lyricsScrollRef}
-                className="flex-1 overflow-y-auto px-5 sm:px-10 py-6 scroll-smooth"
+                className="flex-1 overflow-y-auto px-5 sm:px-10 py-6"
               >
                 {lyricsLoading ? (
                   <div className="h-full flex items-center justify-center text-sm text-zinc-400">
@@ -685,25 +835,36 @@ export function FullPlayer({
                   <div className="space-y-5 py-[24vh] max-w-2xl mx-auto text-center">
                     {lyrics.synced.map((line, i) => {
                       const isCurrent = i === activeSyncedIdx;
-                      const isPast = i < activeSyncedIdx;
+                      const isPast = activeSyncedIdx >= 0 && i < activeSyncedIdx;
+                      const isBreak = line.text === '♪';
                       return (
                         <button
                           key={`${line.time}-${i}`}
                           ref={isCurrent ? activeLyricRef : null}
                           type="button"
-                          onClick={() => onSeek(line.time)}
+                          onClick={() => onSeek(Math.max(0, line.time - syncOffsetSec))}
                           className={`block w-full text-center transition-all duration-300 font-display leading-snug px-2 ${
-                            isCurrent
+                            isBreak
+                              ? isCurrent
+                                ? 'text-lg tracking-[0.35em] text-[var(--accent-hex)]'
+                                : 'text-sm tracking-[0.35em] text-zinc-600'
+                              : isCurrent
                               ? 'text-xl sm:text-2xl lg:text-3xl font-bold text-white scale-[1.03]'
                               : isPast
                               ? 'text-base sm:text-lg lg:text-xl text-zinc-500 hover:text-zinc-300'
                               : 'text-base sm:text-lg lg:text-xl text-zinc-400/80 hover:text-zinc-200'
                           }`}
                         >
-                          {line.text}
+                          {isBreak ? '• • •' : line.text}
                         </button>
                       );
                     })}
+                    {lyrics.matchedTrackName && (
+                      <p className="pt-6 text-[11px] font-mono-tabular text-zinc-600">
+                        Synced via lrclib.net · {lyrics.matchedTrackName}
+                        {lyrics.matchedArtistName ? ` — ${lyrics.matchedArtistName}` : ''}
+                      </p>
+                    )}
                   </div>
                 ) : lyrics.plain.length > 0 ? (
                   <div className="space-y-4 py-[18vh] max-w-2xl mx-auto text-center">
@@ -736,15 +897,26 @@ export function FullPlayer({
                       {lyrics.instrumental ? 'Instrumental Track' : 'Lyrics unavailable for this track'}
                     </p>
                     <p className="text-xs text-zinc-500 max-w-sm">
-                      Switch to Cover view anytime or enjoy uninterrupted playback with your studio equalizer.
+                      Try searching LRCLIB with an alternate title or switch back to Cover view.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setViewMode('cover')}
-                      className="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-white transition-colors"
-                    >
-                      Show Album Cover
-                    </button>
+                    <div className="flex items-center gap-2 pt-1">
+                      {onRefreshLyrics && (
+                        <button
+                          type="button"
+                          onClick={() => setShowManualSearch(true)}
+                          className="px-4 py-2 rounded-xl bg-[var(--accent-hex)] text-zinc-950 text-xs font-semibold hover:opacity-90 transition-opacity"
+                        >
+                          Search LRCLIB
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('cover')}
+                        className="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-white transition-colors"
+                      >
+                        Show Album Cover
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
