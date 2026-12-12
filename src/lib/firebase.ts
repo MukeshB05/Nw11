@@ -3,6 +3,11 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  setPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
   signOut,
   onAuthStateChanged,
   User,
@@ -19,12 +24,12 @@ import {
   collection,
   query,
   where,
-  orderBy,
   limit,
   onSnapshot,
   serverTimestamp,
   writeBatch,
   Unsubscribe,
+  Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { Track, UserPlaylist, UserSettings } from '../types/music';
@@ -34,6 +39,9 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 export enum OperationType {
   CREATE = 'create',
@@ -59,6 +67,13 @@ export interface FirestoreErrorInfo {
       email?: string | null;
     }[];
   };
+}
+
+export interface GoogleAuthFeedback {
+  code: string;
+  message: string;
+  hostname: string;
+  isUnauthorizedDomain: boolean;
 }
 
 export function handleFirestoreError(
@@ -102,8 +117,27 @@ export function sanitizeId(raw: string): string {
   return cleaned || `item_${Date.now()}`;
 }
 
-function clampStr(val: string | undefined, max: number, fallback = ''): string {
-  return (val ?? fallback).slice(0, max);
+function clampStr(val: string | undefined | null, max: number, fallback = ''): string {
+  const trimmed = (val ?? '').trim();
+  return (trimmed || fallback).slice(0, max);
+}
+
+function normalizeEqBands(bands: unknown): number[] {
+  const arr = Array.isArray(bands) ? bands : [];
+  return Array.from({ length: 10 }, (_, idx) => {
+    const n = Number(arr[idx]);
+    return Number.isFinite(n) ? Math.max(-12, Math.min(12, n)) : 0;
+  });
+}
+
+function toMillis(ts: unknown): number {
+  if (!ts) return 0;
+  if (ts instanceof Timestamp) return ts.toMillis();
+  if (typeof ts === 'object' && ts !== null && 'toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
+    return (ts as { toMillis: () => number }).toMillis();
+  }
+  if (typeof ts === 'number') return ts;
+  return 0;
 }
 
 function trackToPayload(uid: string, track: Track) {
@@ -143,9 +177,100 @@ function docToTrack(data: Record<string, unknown>): Track {
   };
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+function isStandaloneWindow(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self === window.top;
+  } catch {
+    return false;
+  }
+}
+
+export function formatAuthFeedback(error: unknown): GoogleAuthFeedback {
+  const errObj = error as { code?: string; message?: string };
+  const code = errObj?.code || 'auth/unknown';
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/unauthorized-domain') {
+    return {
+      code,
+      hostname,
+      isUnauthorizedDomain: true,
+      message: `Domain "${hostname}" is not authorized in Firebase Authentication. Add "${hostname}" in Firebase Console → Authentication → Settings → Authorized domains.`,
+    };
+  }
+  if (code === 'auth/popup-blocked') {
+    return {
+      code,
+      hostname,
+      isUnauthorizedDomain: false,
+      message: 'Browser blocked the Google sign-in popup. Allow popups for this site and try again.',
+    };
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return {
+      code,
+      hostname,
+      isUnauthorizedDomain: false,
+      message: 'Google sign-in popup was closed before completing.',
+    };
+  }
+  if (code === 'auth/network-request-failed') {
+    return {
+      code,
+      hostname,
+      isUnauthorizedDomain: false,
+      message: 'Network error contacting Google Auth. Check your internet connection or VPN.',
+    };
+  }
+
+  return {
+    code,
+    hostname,
+    isUnauthorizedDomain: false,
+    message: errObj?.message || 'Unable to connect Google Account.',
+  };
+}
+
+export async function initAuthPersistenceAndRedirect(): Promise<User | null> {
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    try {
+      await setPersistence(auth, browserSessionPersistence);
+    } catch {
+      // Ignore persistence fallback restrictions in private browsing
+    }
+  }
+
+  try {
+    const redirectResult = await getRedirectResult(auth);
+    return redirectResult?.user || null;
+  } catch (err) {
+    throw err;
+  }
+}
+
+export async function signInWithGoogle(): Promise<User | 'redirect'> {
+  try {
+    await setPersistence(auth, browserLocalPersistence);
+  } catch {
+    // Ignore if browser restricts local storage persistence
+  }
+
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      isStandaloneWindow() &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return 'redirect';
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser(): Promise<void> {
@@ -156,25 +281,74 @@ export function subscribeAuth(cb: (user: User | null) => void): Unsubscribe {
   return onAuthStateChanged(auth, cb);
 }
 
+function mapCloudDocToSettings(data: Record<string, unknown>, fallback: UserSettings): UserSettings {
+  const cf = Number(data.crossfadeSeconds);
+  return {
+    ...DEFAULT_SETTINGS,
+    ...fallback,
+    themeAccent: (data.themeAccent as UserSettings['themeAccent']) || fallback.themeAccent,
+    glassAppearance: (data.glassAppearance as UserSettings['glassAppearance']) || fallback.glassAppearance,
+    streamingQuality: (data.streamingQuality as UserSettings['streamingQuality']) || fallback.streamingQuality,
+    crossfadeSeconds: Number.isFinite(cf) ? Math.max(0, Math.min(12, cf)) : fallback.crossfadeSeconds,
+    interfaceLanguage:
+      typeof data.interfaceLanguage === 'string' && data.interfaceLanguage
+        ? data.interfaceLanguage
+        : fallback.interfaceLanguage,
+    musicLanguages:
+      Array.isArray(data.musicLanguages) && data.musicLanguages.length > 0
+        ? (data.musicLanguages as UserSettings['musicLanguages'])
+        : fallback.musicLanguages,
+    eqPreset: typeof data.eqPreset === 'string' && data.eqPreset ? data.eqPreset : fallback.eqPreset,
+    eqBands:
+      Array.isArray(data.eqBands) && data.eqBands.length === 10
+        ? normalizeEqBands(data.eqBands)
+        : fallback.eqBands,
+    notificationsEnabled:
+      typeof data.notificationsEnabled === 'boolean'
+        ? data.notificationsEnabled
+        : fallback.notificationsEnabled,
+    autoFullScreen:
+      typeof data.autoFullScreen === 'boolean' ? data.autoFullScreen : fallback.autoFullScreen,
+    rgbCoverBackground:
+      typeof data.rgbCoverBackground === 'boolean'
+        ? data.rgbCoverBackground
+        : fallback.rgbCoverBackground,
+    dolbyEnabled: typeof data.dolbyEnabled === 'boolean' ? data.dolbyEnabled : fallback.dolbyEnabled,
+    dolbyAtmosEnabled:
+      typeof data.dolbyAtmosEnabled === 'boolean'
+        ? data.dolbyAtmosEnabled
+        : fallback.dolbyAtmosEnabled,
+    spatialAudioEnabled:
+      typeof data.spatialAudioEnabled === 'boolean'
+        ? data.spatialAudioEnabled
+        : fallback.spatialAudioEnabled,
+    gaplessEnabled:
+      typeof data.gaplessEnabled === 'boolean' ? data.gaplessEnabled : fallback.gaplessEnabled,
+  };
+}
+
 export async function ensureUserProfile(user: User, localSettings: UserSettings): Promise<UserSettings | null> {
   const path = `users/${user.uid}`;
   try {
     const ref = doc(db, 'users', user.uid);
     const snap = await getDoc(ref);
+    const cf = Number(localSettings.crossfadeSeconds);
+    const safeCrossfade = Number.isFinite(cf) ? Math.max(0, Math.min(12, cf)) : 4;
+
     if (!snap.exists()) {
       await setDoc(ref, {
         uid: sanitizeId(user.uid),
-        displayName: clampStr(user.displayName || 'Listener', 120, 'Listener'),
-        email: clampStr(user.email || '', 200),
-        photoURL: clampStr(user.photoURL || '', 600),
+        displayName: clampStr(user.displayName, 120, 'Listener'),
+        email: clampStr(user.email, 200, ''),
+        photoURL: clampStr(user.photoURL, 600, ''),
         themeAccent: localSettings.themeAccent,
         glassAppearance: localSettings.glassAppearance,
         streamingQuality: localSettings.streamingQuality,
-        crossfadeSeconds: Math.max(0, Math.min(12, Number(localSettings.crossfadeSeconds) || 4)),
+        crossfadeSeconds: safeCrossfade,
         interfaceLanguage: clampStr(localSettings.interfaceLanguage, 32, 'en'),
         musicLanguages: localSettings.musicLanguages.slice(0, 10),
         eqPreset: clampStr(localSettings.eqPreset, 40, 'flat'),
-        eqBands: localSettings.eqBands.slice(0, 10).map((n) => Number(n) || 0),
+        eqBands: normalizeEqBands(localSettings.eqBands),
         notificationsEnabled: Boolean(localSettings.notificationsEnabled),
         autoFullScreen: Boolean(localSettings.autoFullScreen),
         rgbCoverBackground: Boolean(localSettings.rgbCoverBackground),
@@ -187,44 +361,47 @@ export async function ensureUserProfile(user: User, localSettings: UserSettings)
       });
       return localSettings;
     }
-    const data = snap.data();
-    return {
-      ...DEFAULT_SETTINGS,
-      ...localSettings,
-      themeAccent: data.themeAccent || localSettings.themeAccent,
-      glassAppearance: data.glassAppearance || localSettings.glassAppearance,
-      streamingQuality: data.streamingQuality || localSettings.streamingQuality,
-      crossfadeSeconds: typeof data.crossfadeSeconds === 'number' ? data.crossfadeSeconds : localSettings.crossfadeSeconds,
-      interfaceLanguage: data.interfaceLanguage || localSettings.interfaceLanguage,
-      musicLanguages: Array.isArray(data.musicLanguages) ? data.musicLanguages : localSettings.musicLanguages,
-      eqPreset: data.eqPreset || localSettings.eqPreset,
-      eqBands: Array.isArray(data.eqBands) && data.eqBands.length === 10 ? data.eqBands : localSettings.eqBands,
-      notificationsEnabled: typeof data.notificationsEnabled === 'boolean' ? data.notificationsEnabled : localSettings.notificationsEnabled,
-      autoFullScreen: typeof data.autoFullScreen === 'boolean' ? data.autoFullScreen : localSettings.autoFullScreen,
-      rgbCoverBackground: typeof data.rgbCoverBackground === 'boolean' ? data.rgbCoverBackground : localSettings.rgbCoverBackground,
-      dolbyEnabled: typeof data.dolbyEnabled === 'boolean' ? data.dolbyEnabled : localSettings.dolbyEnabled,
-      dolbyAtmosEnabled: typeof data.dolbyAtmosEnabled === 'boolean' ? data.dolbyAtmosEnabled : localSettings.dolbyAtmosEnabled,
-      spatialAudioEnabled: typeof data.spatialAudioEnabled === 'boolean' ? data.spatialAudioEnabled : localSettings.spatialAudioEnabled,
-      gaplessEnabled: typeof data.gaplessEnabled === 'boolean' ? data.gaplessEnabled : localSettings.gaplessEnabled,
-    };
+    return mapCloudDocToSettings(snap.data() as Record<string, unknown>, localSettings);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
+export function subscribeCloudSettings(
+  uid: string,
+  fallbackRef: { current: UserSettings },
+  onData: (settings: UserSettings) => void
+): Unsubscribe {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) return;
+      onData(mapCloudDocToSettings(snap.data() as Record<string, unknown>, fallbackRef.current));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
 export async function saveCloudSettings(uid: string, settings: UserSettings): Promise<void> {
   const path = `users/${uid}`;
+  const cf = Number(settings.crossfadeSeconds);
+  const safeCrossfade = Number.isFinite(cf) ? Math.max(0, Math.min(12, cf)) : 0;
+
   try {
     const ref = doc(db, 'users', uid);
     await updateDoc(ref, {
       themeAccent: settings.themeAccent,
       glassAppearance: settings.glassAppearance,
       streamingQuality: settings.streamingQuality,
-      crossfadeSeconds: Math.max(0, Math.min(12, Number(settings.crossfadeSeconds) || 0)),
+      crossfadeSeconds: safeCrossfade,
       interfaceLanguage: clampStr(settings.interfaceLanguage, 32, 'en'),
       musicLanguages: settings.musicLanguages.slice(0, 10),
       eqPreset: clampStr(settings.eqPreset, 40, 'flat'),
-      eqBands: settings.eqBands.slice(0, 10).map((n) => Number(n) || 0),
+      eqBands: normalizeEqBands(settings.eqBands),
       notificationsEnabled: Boolean(settings.notificationsEnabled),
       autoFullScreen: Boolean(settings.autoFullScreen),
       rgbCoverBackground: Boolean(settings.rgbCoverBackground),
@@ -239,23 +416,102 @@ export async function saveCloudSettings(uid: string, settings: UserSettings): Pr
   }
 }
 
+export async function mergeLocalLibraryToCloud(
+  uid: string,
+  localFavorites: Track[],
+  localRecents: Track[],
+  localPlaylists: UserPlaylist[]
+): Promise<number> {
+  let uploadedCount = 0;
+
+  const favPath = `users/${uid}/favorites`;
+  try {
+    const remoteFavSnap = await getDocs(
+      query(collection(db, favPath), where('ownerId', '==', uid), limit(100))
+    );
+    const existingFavIds = new Set(remoteFavSnap.docs.map((d) => d.id));
+    const missingFavs = localFavorites
+      .filter((t) => !t.isLocal && !existingFavIds.has(sanitizeId(t.id)))
+      .slice(0, 50);
+
+    if (missingFavs.length > 0) {
+      const batch = writeBatch(db);
+      for (const track of missingFavs) {
+        const tId = sanitizeId(track.id);
+        batch.set(doc(db, favPath, tId), trackToPayload(uid, track));
+        uploadedCount += 1;
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, favPath);
+  }
+
+  const recPath = `users/${uid}/recentlyPlayed`;
+  try {
+    const remoteRecSnap = await getDocs(
+      query(collection(db, recPath), where('ownerId', '==', uid), limit(50))
+    );
+    const existingRecIds = new Set(remoteRecSnap.docs.map((d) => d.id));
+    const missingRecs = localRecents
+      .filter((t) => !t.isLocal && !existingRecIds.has(sanitizeId(t.id)))
+      .slice(0, 25);
+
+    if (missingRecs.length > 0) {
+      const batch = writeBatch(db);
+      for (const track of missingRecs) {
+        const tId = sanitizeId(track.id);
+        batch.set(doc(db, recPath, tId), trackToPayload(uid, track));
+        uploadedCount += 1;
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, recPath);
+  }
+
+  const plPath = `users/${uid}/playlists`;
+  try {
+    const remotePlSnap = await getDocs(
+      query(collection(db, plPath), where('ownerId', '==', uid), limit(40))
+    );
+    const existingPlIds = new Set(remotePlSnap.docs.map((d) => d.id));
+    const missingPlaylists = localPlaylists
+      .filter((p) => !existingPlIds.has(sanitizeId(p.id)))
+      .slice(0, 20);
+
+    for (const pl of missingPlaylists) {
+      await createCloudPlaylist(uid, pl);
+      uploadedCount += 1;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, plPath);
+  }
+
+  return uploadedCount;
+}
+
 export function subscribeFavorites(
   uid: string,
-  onData: (tracks: Track[]) => void
+  onData: (tracks: Track[]) => void,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const path = `users/${uid}/favorites`;
-  const q = query(
-    collection(db, path),
-    where('ownerId', '==', uid),
-    orderBy('syncedAt', 'desc'),
-    limit(100)
-  );
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => docToTrack(d.data() as Record<string, unknown>)));
+      const sorted = snap.docs
+        .map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          return { track: docToTrack(raw), ts: toMillis(raw.syncedAt) };
+        })
+        .sort((a, b) => b.ts - a.ts)
+        .map((item) => item.track);
+      onData(sorted);
     },
     (error) => {
+      onError?.(error);
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -278,21 +534,25 @@ export async function toggleCloudFavorite(uid: string, track: Track, isLiked: bo
 
 export function subscribeRecentlyPlayed(
   uid: string,
-  onData: (tracks: Track[]) => void
+  onData: (tracks: Track[]) => void,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const path = `users/${uid}/recentlyPlayed`;
-  const q = query(
-    collection(db, path),
-    where('ownerId', '==', uid),
-    orderBy('syncedAt', 'desc'),
-    limit(50)
-  );
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => docToTrack(d.data() as Record<string, unknown>)));
+      const sorted = snap.docs
+        .map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          return { track: docToTrack(raw), ts: toMillis(raw.syncedAt) };
+        })
+        .sort((a, b) => b.ts - a.ts)
+        .map((item) => item.track);
+      onData(sorted);
     },
     (error) => {
+      onError?.(error);
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -311,20 +571,19 @@ export async function recordCloudRecentTrack(uid: string, track: Track): Promise
 
 export function subscribePlaylists(
   uid: string,
-  onData: (playlists: UserPlaylist[]) => void
+  onData: (playlists: UserPlaylist[]) => void,
+  onError?: (err: unknown) => void
 ): Unsubscribe {
   const path = `users/${uid}/playlists`;
-  const q = query(
-    collection(db, path),
-    where('ownerId', '==', uid),
-    orderBy('updatedAt', 'desc'),
-    limit(40)
-  );
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(40));
   return onSnapshot(
     q,
     async (snap) => {
+      const sortedDocs = [...snap.docs].sort(
+        (a, b) => toMillis(b.data()?.updatedAt) - toMillis(a.data()?.updatedAt)
+      );
       const lists: UserPlaylist[] = [];
-      for (const pDoc of snap.docs) {
+      for (const pDoc of sortedDocs) {
         const d = pDoc.data();
         const tracksPath = `users/${uid}/playlists/${pDoc.id}/tracks`;
         let tracks: Track[] = [];
@@ -332,8 +591,15 @@ export function subscribePlaylists(
           const tSnap = await getDocs(
             query(collection(db, tracksPath), where('ownerId', '==', uid), limit(100))
           );
-          tracks = tSnap.docs.map((t) => docToTrack(t.data() as Record<string, unknown>));
+          tracks = tSnap.docs
+            .map((t) => {
+              const raw = t.data() as Record<string, unknown>;
+              return { track: docToTrack(raw), ts: toMillis(raw.syncedAt) };
+            })
+            .sort((a, b) => a.ts - b.ts)
+            .map((item) => item.track);
         } catch (err) {
+          onError?.(err);
           handleFirestoreError(err, OperationType.LIST, tracksPath);
         }
         lists.push({
@@ -344,11 +610,13 @@ export function subscribePlaylists(
           source: (d.source as UserPlaylist['source']) || 'custom',
           songCount: tracks.length || Number(d.songCount || 0),
           tracks,
+          updatedAt: toMillis(d.updatedAt) || Date.now(),
         });
       }
       onData(lists);
     },
     (error) => {
+      onError?.(error);
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
@@ -363,18 +631,19 @@ export async function createCloudPlaylist(
   try {
     const batch = writeBatch(db);
     const pRef = doc(db, 'users', uid, 'playlists', playlistId);
+    const syncableTracks = playlist.tracks.filter((t) => !t.isLocal).slice(0, 100);
     batch.set(pRef, {
       id: playlistId,
       ownerId: uid,
       name: clampStr(playlist.name, 120, 'New Playlist'),
       description: clampStr(playlist.description, 300, ''),
-      coverUrl: clampStr(playlist.coverUrl || playlist.tracks[0]?.artwork || '', 600, ''),
+      coverUrl: clampStr(playlist.coverUrl || syncableTracks[0]?.artwork, 600, ''),
       source: playlist.source,
-      songCount: playlist.tracks.length,
+      songCount: syncableTracks.length,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    for (const track of playlist.tracks.slice(0, 100)) {
+    for (const track of syncableTracks) {
       const tId = sanitizeId(track.id);
       const tRef = doc(db, 'users', uid, 'playlists', playlistId, 'tracks', tId);
       batch.set(tRef, trackToPayload(uid, track));
@@ -390,6 +659,7 @@ export async function addTrackToCloudPlaylist(
   playlist: UserPlaylist,
   track: Track
 ): Promise<void> {
+  if (track.isLocal) return;
   const playlistId = sanitizeId(playlist.id);
   const trackId = sanitizeId(track.id);
   const path = `users/${uid}/playlists/${playlistId}/tracks/${trackId}`;
@@ -400,8 +670,8 @@ export async function addTrackToCloudPlaylist(
       trackToPayload(uid, track)
     );
     batch.update(doc(db, 'users', uid, 'playlists', playlistId), {
-      songCount: playlist.tracks.length + 1,
-      coverUrl: clampStr(playlist.coverUrl || track.artwork || '', 600, ''),
+      songCount: Math.min(10000, playlist.tracks.length + 1),
+      coverUrl: clampStr(playlist.coverUrl || track.artwork, 600, ''),
       updatedAt: serverTimestamp(),
     });
     await batch.commit();

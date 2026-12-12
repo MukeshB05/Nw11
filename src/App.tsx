@@ -40,12 +40,17 @@ import {
   createCloudPlaylist,
   deleteCloudPlaylist,
   ensureUserProfile,
+  formatAuthFeedback,
+  GoogleAuthFeedback,
+  initAuthPersistenceAndRedirect,
+  mergeLocalLibraryToCloud,
   recordCloudRecentTrack,
   removeTrackFromCloudPlaylist,
   saveCloudSettings,
   signInWithGoogle,
   signOutUser,
   subscribeAuth,
+  subscribeCloudSettings,
   subscribeFavorites,
   subscribePlaylists,
   subscribeRecentlyPlayed,
@@ -135,6 +140,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState('Local mode');
+  const [authError, setAuthError] = useState<GoogleAuthFeedback | null>(null);
+  const [manualSyncing, setManualSyncing] = useState(false);
   const [settings, setSettings] = useState<UserSettings>(() => ({
     ...DEFAULT_SETTINGS,
     ...readLocalJson<Partial<UserSettings>>(STORAGE_KEYS.settings, DEFAULT_SETTINGS),
@@ -247,12 +254,16 @@ export default function App() {
   // Live TV Wake Lock Status
   const [wakeLockStatus, setWakeLockStatus] = useState<'Active' | 'Inactive'>('Inactive');
 
-  // Refs for callbacks inside audioEngine event listeners
+  // Refs for callbacks inside audioEngine & auth listeners
   const queueRef = useRef<Track[]>([]);
   const currentTrackRef = useRef<Track | null>(null);
   const repeatModeRef = useRef<'off' | 'all' | 'one'>('off');
   const shuffleRef = useRef(false);
   const settingsRef = useRef(settings);
+  const favoritesRef = useRef(favorites);
+  const recentsRef = useRef(recentlyPlayed);
+  const playlistsRef = useRef(playlists);
+  const settingsSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -260,7 +271,10 @@ export default function App() {
     repeatModeRef.current = repeatMode;
     shuffleRef.current = shuffle;
     settingsRef.current = settings;
-  }, [queue, currentTrack, repeatMode, shuffle, settings]);
+    favoritesRef.current = favorites;
+    recentsRef.current = recentlyPlayed;
+    playlistsRef.current = playlists;
+  }, [queue, currentTrack, repeatMode, shuffle, settings, favorites, recentlyPlayed, playlists]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -335,17 +349,29 @@ export default function App() {
     }
   }, [playlistMeta]);
 
-  // Initialize Firebase connection check & Auth subscription
+  // Initialize Firebase connection check, persistence, redirect completion & Auth subscription
   useEffect(() => {
     testConnection();
+    initAuthPersistenceAndRedirect().catch((err) => {
+      setAuthError(formatAuthFeedback(err));
+    });
+
     const unsub = subscribeAuth(async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
       if (firebaseUser) {
-        setSyncStatus('Cloud synced');
+        setAuthError(null);
+        setSyncStatus('Syncing library...');
         try {
           const syncedSettings = await ensureUserProfile(firebaseUser, settingsRef.current);
           if (syncedSettings) setSettings(syncedSettings);
+          await mergeLocalLibraryToCloud(
+            firebaseUser.uid,
+            favoritesRef.current,
+            recentsRef.current,
+            playlistsRef.current
+          );
+          setSyncStatus('Cloud synced');
         } catch {
           setSyncStatus('Sync check error');
         }
@@ -359,10 +385,15 @@ export default function App() {
   // Firestore real-time listeners when authenticated
   useEffect(() => {
     if (!authReady || !user) return;
-    const unsubFav = subscribeFavorites(user.uid, (items) => setFavorites(items));
-    const unsubRec = subscribeRecentlyPlayed(user.uid, (items) => setRecentlyPlayed(items));
-    const unsubPl = subscribePlaylists(user.uid, (lists) => setPlaylists(lists));
+    const onSyncErr = () => setSyncStatus('Sync check error');
+    const unsubSettings = subscribeCloudSettings(user.uid, settingsRef, (cloudSettings) => {
+      setSettings(cloudSettings);
+    });
+    const unsubFav = subscribeFavorites(user.uid, (items) => setFavorites(items), onSyncErr);
+    const unsubRec = subscribeRecentlyPlayed(user.uid, (items) => setRecentlyPlayed(items), onSyncErr);
+    const unsubPl = subscribePlaylists(user.uid, (lists) => setPlaylists(lists), onSyncErr);
     return () => {
+      unsubSettings();
       unsubFav();
       unsubRec();
       unsubPl();
@@ -893,7 +924,15 @@ export default function App() {
       setSettings((prev) => {
         const next = { ...prev, ...partial };
         if (user) {
-          saveCloudSettings(user.uid, next).catch(() => {});
+          if (settingsSaveTimerRef.current) {
+            clearTimeout(settingsSaveTimerRef.current);
+          }
+          setSyncStatus('Syncing settings...');
+          settingsSaveTimerRef.current = setTimeout(() => {
+            saveCloudSettings(user.uid, next)
+              .then(() => setSyncStatus('Cloud synced'))
+              .catch(() => setSyncStatus('Sync check error'));
+          }, 350);
         }
         return next;
       });
@@ -2616,18 +2655,48 @@ export default function App() {
                 user={user}
                 settings={settings}
                 syncStatus={syncStatus}
+                authError={authError}
+                syncing={manualSyncing}
                 onUpdateSettings={handleUpdateSettings}
                 onSignIn={async () => {
+                  setAuthError(null);
                   try {
-                    await signInWithGoogle();
-                    showToast('Connected Google Cloud Sync');
-                  } catch {
-                    showToast('Sign-in cancelled or blocked');
+                    const res = await signInWithGoogle();
+                    if (res !== 'redirect') {
+                      showToast('Connected Google Cloud Sync');
+                    }
+                  } catch (err) {
+                    const feedback = formatAuthFeedback(err);
+                    setAuthError(feedback);
+                    showToast(feedback.message);
                   }
                 }}
                 onSignOut={async () => {
                   await signOutUser();
+                  setAuthError(null);
                   showToast('Signed out of Cloud Sync');
+                }}
+                onSyncNow={async () => {
+                  if (!user || manualSyncing) return;
+                  setManualSyncing(true);
+                  setSyncStatus('Syncing...');
+                  try {
+                    await ensureUserProfile(user, settingsRef.current);
+                    await saveCloudSettings(user.uid, settingsRef.current);
+                    await mergeLocalLibraryToCloud(
+                      user.uid,
+                      favoritesRef.current,
+                      recentsRef.current,
+                      playlistsRef.current
+                    );
+                    setSyncStatus('Cloud synced');
+                    showToast('Playlists, favorites, history & EQ synced across devices');
+                  } catch {
+                    setSyncStatus('Sync check error');
+                    showToast('Sync failed — check network or Firebase permissions');
+                  } finally {
+                    setManualSyncing(false);
+                  }
                 }}
                 onRequestNotifications={async () => {
                   if (typeof Notification !== 'undefined' && Notification.permission === 'default') {

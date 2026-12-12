@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { User } from 'firebase/auth';
-import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar } from 'lucide-react';
+import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy } from 'lucide-react';
 import {
   GlassAppearance,
   RegionalLanguage,
@@ -14,6 +14,7 @@ import {
   STREAMING_QUALITY_OPTIONS,
   THEME_ACCENTS,
 } from '../lib/constants';
+import { FIREBASE_PROJECT_ID, GoogleAuthFeedback } from '../lib/firebase';
 
 function formatAutomaticLastUpdated(): string {
   try {
@@ -36,9 +37,12 @@ interface SettingsViewProps {
   user: User | null;
   settings: UserSettings;
   syncStatus: string;
+  authError?: GoogleAuthFeedback | null;
+  syncing?: boolean;
   onUpdateSettings: (partial: Partial<UserSettings>) => void;
   onSignIn: () => void;
   onSignOut: () => void;
+  onSyncNow?: () => void;
   onRequestNotifications: () => void;
 }
 
@@ -46,12 +50,16 @@ export function SettingsView({
   user,
   settings,
   syncStatus,
+  authError,
+  syncing = false,
   onUpdateSettings,
   onSignIn,
   onSignOut,
+  onSyncNow,
   onRequestNotifications,
 }: SettingsViewProps) {
   const [devLogoFailed, setDevLogoFailed] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const lastUpdatedDisplay = formatAutomaticLastUpdated();
 
   const toggleMusicLanguage = (lang: RegionalLanguage) => {
@@ -98,27 +106,87 @@ export function SettingsView({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-zinc-200 whitespace-nowrap self-start sm:self-auto"
-            >
-              <LogOut size={14} />
-              <span>Sign Out</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              {onSyncNow && (
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={onSyncNow}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-medium text-white whitespace-nowrap disabled:opacity-60"
+                >
+                  <RefreshCw size={14} className={syncing ? 'animate-spin text-[var(--accent-hex)]' : 'text-[var(--accent-hex)]'} />
+                  <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-xs font-medium text-zinc-200 whitespace-nowrap"
+              >
+                <LogOut size={14} />
+                <span>Sign Out</span>
+              </button>
+            </div>
           </div>
         ) : (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
-            <p className="text-sm text-zinc-400">
-              Sign in with Google to sync playlists, favorites, recently played history, and equalizer settings across devices.
-            </p>
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="px-4 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90 whitespace-nowrap shrink-0 self-start sm:self-auto"
-            >
-              Connect Google Account
-            </button>
+          <div className="space-y-4 pt-1">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <p className="text-sm text-zinc-400">
+                Sign in with Google to sync playlists, favorites, recently played history, and equalizer settings across devices.
+              </p>
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="px-4 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90 whitespace-nowrap shrink-0 self-start sm:self-auto"
+              >
+                Connect Google Account
+              </button>
+            </div>
+
+            {authError && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-4 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle size={16} className="text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-xs font-semibold text-amber-200">
+                      Google Sign-In Notice ({authError.code})
+                    </p>
+                    <p className="text-xs text-zinc-300 leading-relaxed">{authError.message}</p>
+                  </div>
+                </div>
+
+                {authError.isUnauthorizedDomain && authError.hostname && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(authError.hostname);
+                          setCopiedDomain(true);
+                          setTimeout(() => setCopiedDomain(false), 2000);
+                        } catch {
+                          // ignore clipboard errors
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-xs font-mono-tabular text-white"
+                    >
+                      <Copy size={12} />
+                      <span>{copiedDomain ? 'Copied!' : `Copy "${authError.hostname}"`}</span>
+                    </button>
+
+                    <a
+                      href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-xs font-medium text-amber-200"
+                    >
+                      <span>Open Firebase Authorized Domains</span>
+                      <ExternalLink size={12} />
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>
