@@ -18,6 +18,7 @@ import {
   User as UserIcon,
   AudioWaveform,
   Speaker,
+  Layers,
 } from 'lucide-react';
 import { RegionalLanguage, SectionId } from '../types/music';
 import { BRAND_ASSETS, REGIONAL_LANGUAGES } from '../lib/constants';
@@ -38,8 +39,10 @@ interface SlidingMenuProps {
   offlineCount: number;
   wakeLockActive: boolean;
   dolbyEnabled: boolean;
+  dolbyAtmosEnabled: boolean;
   spatialAudioEnabled: boolean;
   onToggleDolby: () => void;
+  onToggleDolbyAtmos: () => void;
   onToggleSpatialAudio: () => void;
 }
 
@@ -75,8 +78,10 @@ export function SlidingMenu({
   offlineCount,
   wakeLockActive,
   dolbyEnabled,
+  dolbyAtmosEnabled,
   spatialAudioEnabled,
   onToggleDolby,
+  onToggleDolbyAtmos,
   onToggleSpatialAudio,
 }: SlidingMenuProps) {
   const [playlistsExpanded, setPlaylistsExpanded] = useState(true);
@@ -297,6 +302,34 @@ export function SlidingMenu({
             <p className="px-3 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
               Audio Enhancement
             </p>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dolbyAtmosEnabled}
+              onClick={onToggleDolbyAtmos}
+              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
+                dolbyAtmosEnabled
+                  ? 'bg-white/[0.09] text-white'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/[0.04]'
+              }`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className={dolbyAtmosEnabled ? 'text-[var(--accent-hex)]' : 'text-zinc-400'}>
+                  <Layers size={17} />
+                </span>
+                <span className="truncate">Dolby Atmos Sound</span>
+              </span>
+              <span
+                className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold font-mono-tabular shrink-0 ${
+                  dolbyAtmosEnabled
+                    ? 'bg-[var(--accent-hex)] text-zinc-950'
+                    : 'bg-white/[0.08] text-zinc-400'
+                }`}
+              >
+                {dolbyAtmosEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
 
             <button
               type="button"

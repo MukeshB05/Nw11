@@ -5,6 +5,7 @@ import {
   Cpu,
   Disc3,
   Info,
+  Layers,
   RotateCcw,
   Sliders,
   Speaker,
@@ -19,12 +20,14 @@ interface EqualizerPanelProps {
   crossfadeSeconds: number;
   isPlaying: boolean;
   dolbyEnabled: boolean;
+  dolbyAtmosEnabled: boolean;
   spatialAudioEnabled: boolean;
   gaplessEnabled: boolean;
   onChangePreset: (presetId: string, bands: number[]) => void;
   onChangeBand: (index: number, value: number) => void;
   onChangeCrossfade: (seconds: number) => void;
   onToggleDolby: () => void;
+  onToggleDolbyAtmos: () => void;
   onToggleSpatialAudio: () => void;
   onToggleGapless: () => void;
 }
@@ -35,12 +38,14 @@ export function EqualizerPanel({
   crossfadeSeconds,
   isPlaying,
   dolbyEnabled,
+  dolbyAtmosEnabled,
   spatialAudioEnabled,
   gaplessEnabled,
   onChangePreset,
   onChangeBand,
   onChangeCrossfade,
   onToggleDolby,
+  onToggleDolbyAtmos,
   onToggleSpatialAudio,
   onToggleGapless,
 }: EqualizerPanelProps) {
@@ -61,7 +66,7 @@ export function EqualizerPanel({
     return () => {
       active = false;
     };
-  }, [spatialAudioEnabled]);
+  }, [spatialAudioEnabled, dolbyAtmosEnabled]);
 
   useEffect(() => {
     let rafId = 0;
@@ -112,6 +117,8 @@ export function EqualizerPanel({
     })
     .join(' ');
 
+  const status = audioEngine.getProcessingStatus();
+
   return (
     <div className="space-y-8 max-w-5xl">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -120,7 +127,7 @@ export function EqualizerPanel({
             Studio Equalizer &amp; Acoustics
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Real-time 10-band Web Audio parametric contour, Dolby DSP, Spatial Surround, and Gapless engine
+            Real-time 10-band Web Audio parametric contour, Dolby Atmos 3D Soundbar, Spatial Surround, and Gapless engine
           </p>
         </div>
 
@@ -137,33 +144,105 @@ export function EqualizerPanel({
         </button>
       </div>
 
-      {/* Dolby Audio, Spatial Surround & Gapless Playback Controls */}
+      {/* Dolby Atmos Soundbar, Dolby Audio, Spatial Surround & Gapless Playback Controls */}
       <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-lg font-bold text-white flex items-center gap-2">
-              <AudioWaveform size={18} className="text-[var(--accent-hex)]" />
-              <span>Dolby Audio, Spatial Surround &amp; Gapless</span>
+              <Layers size={18} className="text-[var(--accent-hex)]" />
+              <span>Dolby Atmos Soundbar, Spatial Surround &amp; Gapless</span>
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Real-time Web Audio mastering DSP paired with live browser/OS codec detection
+              Object-based 3D audio with upward-firing overhead drivers paired with live codec detection
             </p>
           </div>
           {capabilities && (
             <span className="text-xs font-mono-tabular text-zinc-300 px-3 py-1.5 rounded-lg bg-white/[0.05] border border-white/[0.08] self-start sm:self-auto">
-              {spatialAudioEnabled
-                ? `Spatial Active · ${audioEngine.getProcessingStatus().spatialEngineLabel}`
-                : capabilities.surroundHardwareDetected
-                  ? `${capabilities.activeChannelCount}.1 / ${capabilities.maxChannelCount}ch Ready`
-                  : '2.0 Stereo Reference'}
+              {dolbyAtmosEnabled
+                ? `Atmos Active · ${status.atmosEngineLabel}`
+                : spatialAudioEnabled
+                  ? `Spatial Active · ${status.spatialEngineLabel}`
+                  : capabilities.surroundHardwareDetected
+                    ? `${capabilities.activeChannelCount}.1 / ${capabilities.maxChannelCount}ch Ready`
+                    : '2.0 Stereo Reference'}
             </span>
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Dolby Atmos Soundbar */}
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-white flex items-center gap-1.5">
+                  <Layers size={15} className="text-[var(--accent-hex)]" />
+                  Dolby Atmos Sound
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={dolbyAtmosEnabled}
+                  onClick={onToggleDolbyAtmos}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors min-h-[32px] ${
+                    dolbyAtmosEnabled
+                      ? 'bg-[var(--accent-hex)] text-zinc-950'
+                      : 'bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14]'
+                  }`}
+                >
+                  {dolbyAtmosEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Simulates a Dolby Atmos soundbar with object-based sound and upward-firing overhead height drivers (+Y ceiling reflection), placing vocals, instruments, and effects around and above you instead of locking them to left/right stereo channels.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px] font-mono-tabular">
+              <span className={`px-2 py-1 rounded-md border ${dolbyAtmosEnabled ? 'border-[rgba(var(--accent-rgb),0.45)] bg-[rgba(var(--accent-rgb),0.12)] text-white' : 'border-white/[0.06] bg-white/[0.02] text-zinc-500'}`}>
+                Center Vocal Object
+              </span>
+              <span className={`px-2 py-1 rounded-md border ${dolbyAtmosEnabled ? 'border-[rgba(var(--accent-rgb),0.45)] bg-[rgba(var(--accent-rgb),0.12)] text-white' : 'border-white/[0.06] bg-white/[0.02] text-zinc-500'}`}>
+                Upward Height (+Y)
+              </span>
+              <span className={`px-2 py-1 rounded-md border ${dolbyAtmosEnabled ? 'border-[rgba(var(--accent-rgb),0.45)] bg-[rgba(var(--accent-rgb),0.12)] text-white' : 'border-white/[0.06] bg-white/[0.02] text-zinc-500'}`}>
+                Wide Instrument Bed
+              </span>
+              <span className={`px-2 py-1 rounded-md border ${dolbyAtmosEnabled ? 'border-[rgba(var(--accent-rgb),0.45)] bg-[rgba(var(--accent-rgb),0.12)] text-white' : 'border-white/[0.06] bg-white/[0.02] text-zinc-500'}`}>
+                3D Surround Dome
+              </span>
+            </div>
+          </div>
+
+          {/* Spatial Audio Surround Sound */}
+          <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-white flex items-center gap-1.5">
+                  <Speaker size={15} className="text-[var(--accent-hex)]" />
+                  Spatial Audio
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={spatialAudioEnabled}
+                  onClick={onToggleSpatialAudio}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors min-h-[32px] ${
+                    spatialAudioEnabled
+                      ? 'bg-[var(--accent-hex)] text-zinc-950'
+                      : 'bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14]'
+                  }`}
+                >
+                  {spatialAudioEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                3D HRTF binaural rear-surround panners, mid/side stereo stage expansion above 140 Hz, and acoustic room convolution for wide horizontal surround sound.
+              </p>
+            </div>
+          </div>
+
           {/* Dolby Option */}
           <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-white flex items-center gap-1.5">
                   <AudioWaveform size={15} className="text-[var(--accent-hex)]" />
@@ -189,37 +268,9 @@ export function EqualizerPanel({
             </div>
           </div>
 
-          {/* Spatial Audio Surround Sound */}
-          <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-white flex items-center gap-1.5">
-                  <Speaker size={15} className="text-[var(--accent-hex)]" />
-                  Spatial Audio
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={spatialAudioEnabled}
-                  onClick={onToggleSpatialAudio}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors min-h-[32px] ${
-                    spatialAudioEnabled
-                      ? 'bg-[var(--accent-hex)] text-zinc-950'
-                      : 'bg-white/[0.08] text-zinc-300 hover:bg-white/[0.14]'
-                  }`}
-                >
-                  {spatialAudioEnabled ? 'ON' : 'OFF'}
-                </button>
-              </div>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Surround Sound mid/side stereo stage expansion above 180 Hz with early ambient reflections and automatic multi-channel routing on 5.1/7.1 hardware.
-              </p>
-            </div>
-          </div>
-
           {/* Gapless Playback */}
           <div className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-4 flex flex-col justify-between gap-3">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-white flex items-center gap-1.5">
                   <Disc3 size={15} className="text-[var(--accent-hex)]" />
@@ -250,7 +301,7 @@ export function EqualizerPanel({
         <div className="rounded-xl bg-black/35 border border-white/[0.07] p-3.5 flex items-start gap-3">
           <Info size={16} className="text-[var(--accent-hex)] shrink-0 mt-0.5" />
           <p className="text-xs text-zinc-300 leading-relaxed">
-            <strong className="text-white">Dolby Audio Pipeline Note:</strong> Dolby Digital Plus (E-AC-3), Dolby AC-4 (Level 3 &amp; Level 4), and Dolby TrueHD bitstreams are decoded natively only when exposed by your OS, Smart TV, or HDMI/AVR receiver; online catalog MP3/AAC streams use Dreamly5&apos;s real-time Web Audio Dolby &amp; Surround DSP. You can also import local <span className="font-mono-tabular text-zinc-200">.ec3, .ac4, .thd, .mlp, .mp4, .flac</span> files in Offline &amp; Lossless.
+            <strong className="text-white">Dolby Atmos &amp; Codec Pipeline:</strong> Dolby Atmos bitstreams (E-AC-3 JOC, AC-4 Level 4, TrueHD Atmos) are decoded natively when connected to a compatible OS, Smart TV, or Atmos soundbar/AVR via HDMI. For standard stereo streams, Dreamly5&apos;s <strong className="text-white">Dolby Atmos Sound</strong> virtualizes upward-firing height channels and 3D object placement across vocals, instruments, and effects.
           </p>
         </div>
 

@@ -21,6 +21,7 @@
         "autoFullScreen": { "type": "boolean" },
         "rgbCoverBackground": { "type": "boolean" },
         "dolbyEnabled": { "type": "boolean" },
+        "dolbyAtmosEnabled": { "type": "boolean" },
         "spatialAudioEnabled": { "type": "boolean" },
         "gaplessEnabled": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },

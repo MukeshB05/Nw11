@@ -143,6 +143,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   autoFullScreen: false,
   rgbCoverBackground: true,
   dolbyEnabled: false,
+  dolbyAtmosEnabled: false,
   spatialAudioEnabled: false,
   gaplessEnabled: true,
 };

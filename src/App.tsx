@@ -309,6 +309,7 @@ export default function App() {
     audioEngine.setCrossfadeSeconds(settings.crossfadeSeconds);
     audioEngine.setEqBands(settings.eqBands);
     audioEngine.setDolbyEnabled(settings.dolbyEnabled);
+    audioEngine.setDolbyAtmosEnabled(settings.dolbyAtmosEnabled);
     audioEngine.setSpatialAudioEnabled(settings.spatialAudioEnabled);
     audioEngine.setGaplessEnabled(settings.gaplessEnabled);
   }, [settings]);
@@ -1217,6 +1218,7 @@ export default function App() {
           offlineCount={offlineRecords.length}
           wakeLockActive={wakeLockStatus === 'Active'}
           dolbyEnabled={settings.dolbyEnabled}
+          dolbyAtmosEnabled={settings.dolbyAtmosEnabled}
           spatialAudioEnabled={settings.spatialAudioEnabled}
           onToggleDolby={() => {
             audioEngine.unlock();
@@ -1224,6 +1226,13 @@ export default function App() {
             audioEngine.setDolbyEnabled(nextVal);
             handleUpdateSettings({ dolbyEnabled: nextVal });
             showToast(`Dolby Audio ${nextVal ? 'ON' : 'OFF'}`);
+          }}
+          onToggleDolbyAtmos={() => {
+            audioEngine.unlock();
+            const nextVal = !settings.dolbyAtmosEnabled;
+            audioEngine.setDolbyAtmosEnabled(nextVal);
+            handleUpdateSettings({ dolbyAtmosEnabled: nextVal });
+            showToast(`Dolby Atmos Soundbar ${nextVal ? 'ON' : 'OFF'}`);
           }}
           onToggleSpatialAudio={() => {
             audioEngine.unlock();
@@ -2560,6 +2569,7 @@ export default function App() {
                 crossfadeSeconds={settings.crossfadeSeconds}
                 isPlaying={isPlaying}
                 dolbyEnabled={settings.dolbyEnabled}
+                dolbyAtmosEnabled={settings.dolbyAtmosEnabled}
                 spatialAudioEnabled={settings.spatialAudioEnabled}
                 gaplessEnabled={settings.gaplessEnabled}
                 onChangePreset={(presetId, bands) =>
@@ -2577,6 +2587,13 @@ export default function App() {
                   audioEngine.setDolbyEnabled(nextVal);
                   handleUpdateSettings({ dolbyEnabled: nextVal });
                   showToast(`Dolby Audio ${nextVal ? 'ON' : 'OFF'}`);
+                }}
+                onToggleDolbyAtmos={() => {
+                  audioEngine.unlock();
+                  const nextVal = !settings.dolbyAtmosEnabled;
+                  audioEngine.setDolbyAtmosEnabled(nextVal);
+                  handleUpdateSettings({ dolbyAtmosEnabled: nextVal });
+                  showToast(`Dolby Atmos Soundbar ${nextVal ? 'ON' : 'OFF'}`);
                 }}
                 onToggleSpatialAudio={() => {
                   audioEngine.unlock();

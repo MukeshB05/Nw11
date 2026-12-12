@@ -147,6 +147,7 @@ export interface UserSettings {
   autoFullScreen: boolean;
   rgbCoverBackground: boolean;
   dolbyEnabled: boolean;
+  dolbyAtmosEnabled: boolean;
   spatialAudioEnabled: boolean;
   gaplessEnabled: boolean;
 }

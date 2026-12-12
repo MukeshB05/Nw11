@@ -1,5 +1,5 @@
 export interface CodecSupportDetail {
-  id: 'eac3' | 'ac4-l3' | 'ac4-l4' | 'truehd' | 'flac' | 'aac';
+  id: 'atmos' | 'eac3' | 'ac4-l3' | 'ac4-l4' | 'truehd' | 'flac' | 'aac';
   label: string;
   codecTag: string;
   supported: boolean;
@@ -23,9 +23,19 @@ const CODEC_PROBES: Array<{
   label: string;
   codecTag: string;
   contentTypes: string[];
+  requireSpatialRendering?: boolean;
   noteSupported: string;
   noteUnsupported: string;
 }> = [
+  {
+    id: 'atmos',
+    label: 'Dolby Atmos (Object & Height)',
+    codecTag: 'ec-3 JOC / spatial',
+    contentTypes: ['audio/mp4; codecs="ec-3"', 'audio/mp4; codecs="ac-4.02.01.04"', 'audio/eac3'],
+    requireSpatialRendering: true,
+    noteSupported: 'Native OS/HDMI Atmos spatial rendering detected',
+    noteUnsupported: 'Native Atmos bitstream needs OS/Soundbar/AVR; Dreamly5 Atmos 3D Height DSP active',
+  },
   {
     id: 'eac3',
     label: 'Dolby Digital Plus (E-AC-3)',
@@ -78,18 +88,27 @@ const CODEC_PROBES: Array<{
 
 async function testContentType(
   contentType: string,
-  probeAudio: HTMLAudioElement
+  probeAudio: HTMLAudioElement,
+  requireSpatialRendering = false
 ): Promise<{ supported: boolean; smooth: boolean; powerEfficient: boolean; via: 'mediaCapabilities' | 'canPlayType' | 'none' }> {
   if (typeof navigator !== 'undefined' && navigator.mediaCapabilities?.decodingInfo) {
     try {
+      const audioCfg = {
+        contentType,
+        channels:
+          contentType.includes('ec-3') || contentType.includes('ac-4') || contentType.includes('mlpa')
+            ? '6'
+            : '2',
+        ...(requireSpatialRendering ? { spatialRendering: true } : {}),
+      } as AudioConfiguration;
+
       const result = await navigator.mediaCapabilities.decodingInfo({
         type: 'file',
-        audio: {
-          contentType,
-          channels: contentType.includes('ec-3') || contentType.includes('ac-4') || contentType.includes('mlpa') ? '6' : '2',
-        },
+        audio: audioCfg,
       });
-      if (result.supported) {
+
+      const hasSpatial = !requireSpatialRendering || (result as unknown as { spatialRendering?: boolean }).spatialRendering !== false;
+      if (result.supported && hasSpatial) {
         return {
           supported: true,
           smooth: Boolean(result.smooth),
@@ -102,18 +121,20 @@ async function testContentType(
     }
   }
 
-  try {
-    const can = probeAudio.canPlayType(contentType);
-    if (can === 'probably' || can === 'maybe') {
-      return {
-        supported: true,
-        smooth: can === 'probably',
-        powerEfficient: false,
-        via: 'canPlayType',
-      };
+  if (!requireSpatialRendering) {
+    try {
+      const can = probeAudio.canPlayType(contentType);
+      if (can === 'probably' || can === 'maybe') {
+        return {
+          supported: true,
+          smooth: can === 'probably',
+          powerEfficient: false,
+          via: 'canPlayType',
+        };
+      }
+    } catch {
+      // Ignore invalid MIME probe errors
     }
-  } catch {
-    // Ignore invalid MIME probe errors
   }
 
   return {
@@ -139,7 +160,7 @@ export async function probeAudioCapabilities(
     } = { supported: false, smooth: false, powerEfficient: false, via: 'none' };
 
     for (const ct of spec.contentTypes) {
-      const res = await testContentType(ct, probeAudio);
+      const res = await testContentType(ct, probeAudio, Boolean(spec.requireSpatialRendering));
       if (res.supported) {
         best = res;
         break;
