@@ -281,9 +281,14 @@ export function FullPlayer({
           const spectrumColor = rgbCoverBackground
             ? `rgb(${coverRgb.glow[0]}, ${coverRgb.glow[1]}, ${coverRgb.glow[2]})`
             : accentColor;
+          const nowSec = performance.now() / 1000;
 
           for (let i = 0; i < barCount; i++) {
-            const val = hasData ? freqData[i] / 255 : isPlaying ? 0.15 : 0.06;
+            const val = hasData
+              ? freqData[i] / 255
+              : isPlaying
+              ? 0.24 + 0.22 * Math.abs(Math.sin(nowSec * 3.1 + i * 0.42))
+              : 0.06;
             const barH = Math.max(3, val * h);
             const x = i * (barWidth + 4);
             const y = h - barH;

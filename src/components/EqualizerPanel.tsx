@@ -88,9 +88,14 @@ export function EqualizerPanel({
           const accent =
             getComputedStyle(document.documentElement).getPropertyValue('--accent-hex').trim() ||
             '#10b981';
+          const nowSec = performance.now() / 1000;
 
           for (let i = 0; i < barCount; i++) {
-            const val = hasData ? freqData[i % freqData.length] / 255 : 0.08;
+            const val = hasData
+              ? freqData[i % freqData.length] / 255
+              : isPlaying
+              ? 0.22 + 0.18 * Math.abs(Math.sin(nowSec * 2.8 + i * 0.38))
+              : 0.08;
             const bh = Math.max(4, val * h);
             ctx.fillStyle = accent;
             ctx.globalAlpha = 0.25 + val * 0.75;
@@ -162,9 +167,13 @@ export function EqualizerPanel({
                 ? `Atmos Active · ${status.atmosEngineLabel}`
                 : spatialAudioEnabled
                   ? `Spatial Active · ${status.spatialEngineLabel}`
-                  : capabilities.surroundHardwareDetected
-                    ? `${capabilities.activeChannelCount}.1 / ${capabilities.maxChannelCount}ch Ready`
-                    : '2.0 Stereo Reference'}
+                  : status.contextState === 'bypass'
+                    ? capabilities.surroundHardwareDetected
+                      ? `Direct Native · ${capabilities.activeChannelCount}.1 Ready`
+                      : 'Bit-Exact Direct Pass-Through'
+                    : capabilities.surroundHardwareDetected
+                      ? `${capabilities.activeChannelCount}.1 / ${capabilities.maxChannelCount}ch Ready`
+                      : 'Studio DSP Active'}
             </span>
           )}
         </div>
@@ -235,7 +244,7 @@ export function EqualizerPanel({
                 </button>
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                3D HRTF binaural rear-surround panners, mid/side stereo stage expansion above 140 Hz, and acoustic room convolution for wide horizontal surround sound.
+                Phase-pure front clarity paired with 3D HRTF binaural rear-surround panners, mid/side stage widening above 320 Hz, and subtle room air.
               </p>
             </div>
           </div>
@@ -263,7 +272,7 @@ export function EqualizerPanel({
                 </button>
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Applies Dolby-style dynamic leveling &amp; acoustic contour (90 Hz warmth + 9.5 kHz clarity), plus native E-AC-3 / AC-4 / TrueHD pass-through when supported by your OS or TV/AVR.
+                Applies Dolby-style gentle leveling &amp; acoustic clarity (75 Hz warmth, 3.2 kHz vocal presence + 10.5 kHz air), plus native E-AC-3 / AC-4 / TrueHD pass-through when supported by your OS or TV/AVR.
               </p>
             </div>
           </div>

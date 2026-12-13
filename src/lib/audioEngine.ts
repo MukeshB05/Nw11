@@ -10,7 +10,7 @@ export interface AudioEngineCallbacks {
 
 export interface AudioProcessingStatus {
   graphConnected: boolean;
-  contextState: AudioContextState | 'uninitialized';
+  contextState: AudioContextState | 'uninitialized' | 'bypass';
   dolbyActive: boolean;
   dolbyAtmosActive: boolean;
   spatialActive: boolean;
@@ -19,11 +19,13 @@ export interface AudioProcessingStatus {
   gaplessActive: boolean;
 }
 
+type DeckKey = 'nativeA' | 'nativeB' | 'dspA' | 'dspB';
+
 function createSpatialImpulseResponse(
   ctx: AudioContext,
-  durationSec = 0.36,
-  preDelaySec = 0.014,
-  damping = 0.68
+  durationSec = 0.3,
+  preDelaySec = 0.028,
+  damping = 0.72
 ): AudioBuffer {
   const sampleRate = ctx.sampleRate || 44100;
   const length = Math.max(1, Math.floor(sampleRate * durationSec));
@@ -34,25 +36,16 @@ function createSpatialImpulseResponse(
     const data = buffer.getChannelData(ch);
     let lp = 0;
     const span = Math.max(1, length - preDelaySamples);
-    const fadeInSamples = Math.max(1, Math.floor(sampleRate * 0.015));
+    const fadeInSamples = Math.max(1, Math.floor(sampleRate * 0.018));
 
     for (let i = preDelaySamples; i < length; i++) {
       const t = (i - preDelaySamples) / span;
       const fadeIn = Math.min(1, (i - preDelaySamples) / fadeInSamples);
-      const env = Math.pow(1 - t, 2.7) * fadeIn;
+      const env = Math.pow(1 - t, 3.0) * fadeIn;
       const white = Math.random() * 2 - 1;
       lp = lp * damping + white * (1 - damping);
       data[i] = lp * env;
     }
-
-    const tapOffsets = ch === 0 ? [0.016, 0.029, 0.047] : [0.021, 0.034, 0.053];
-    const tapAmps = [0.46, 0.3, 0.2];
-    tapOffsets.forEach((sec, idx) => {
-      const pos = Math.floor(sec * sampleRate);
-      if (pos < length) {
-        data[pos] += tapAmps[idx] * (idx % 2 === 0 ? 1 : -0.8);
-      }
-    });
   }
 
   return buffer;
@@ -74,14 +67,23 @@ function setPannerPosition(panner: PannerNode, x: number, y: number, z: number) 
 
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
-  private deckA: HTMLAudioElement;
-  private deckB: HTMLAudioElement;
-  private activeDeck: 'A' | 'B' = 'A';
-  private gainA: GainNode | null = null;
-  private gainB: GainNode | null = null;
+
+  // Native pass-through decks (NEVER attached to createMediaElementSource -> crystal-clear hardware audio)
+  private nativeA: HTMLAudioElement;
+  private nativeB: HTMLAudioElement;
+
+  // Web Audio DSP decks (attached lazily only when EQ / Dolby / Spatial / Atmos are active)
+  private dspA: HTMLAudioElement;
+  private dspB: HTMLAudioElement;
+
+  private activeDeckKey: DeckKey = 'nativeA';
+  private currentUrl: string | null = null;
+
+  private gainDspA: GainNode | null = null;
+  private gainDspB: GainNode | null = null;
   private preampNode: GainNode | null = null;
 
-  // Dolby Audio DSP Stage (lazy-connected wet path so inactive = zero compression/CPU)
+  // Dolby Audio DSP Stage (lazy-connected wet path)
   private dolbyDryGain: GainNode | null = null;
   private dolbyWetGain: GainNode | null = null;
   private dolbyLowShelf: BiquadFilterNode | null = null;
@@ -92,23 +94,23 @@ class StudioAudioEngine {
   private filters: BiquadFilterNode[] = [];
   private eqOutNode: AudioNode | null = null;
 
-  // Spatial Audio / 3D HRTF Surround Sound Stage (lazy-connected wet path)
+  // Spatial Audio / 3D HRTF Surround Sound Stage (phase-pure Mid/Side + subtle air, zero comb-filtering)
   private spatialDryGain: GainNode | null = null;
   private spatialWetGain: GainNode | null = null;
   private spatialWetEntry: GainNode | null = null;
   private spatialOut: GainNode | null = null;
   private spatialWetConnected = false;
   private spatialDisconnectTimer: number | null = null;
-  private spatialEngineLabel = '3D HRTF Binaural + Surround Room DSP';
+  private spatialEngineLabel = 'Phase-Clean 3D HRTF + Mid/Side Surround';
 
-  // Dolby Atmos Soundbar Stage (lazy-connected wet path)
+  // Dolby Atmos Soundbar Stage (phase-pure center vocal + high-band overhead HRTF drivers)
   private atmosDryGain: GainNode | null = null;
   private atmosWetGain: GainNode | null = null;
   private atmosWetEntry: GainNode | null = null;
   private atmosOut: GainNode | null = null;
   private atmosWetConnected = false;
   private atmosDisconnectTimer: number | null = null;
-  private atmosEngineLabel = '3D Object Audio + Upward-Firing Height Drivers';
+  private atmosEngineLabel = 'Phase-Pure 3D Object + Overhead HRTF Height';
 
   private analyser: AnalyserNode | null = null;
   private safetyLimiter: DynamicsCompressorNode | null = null;
@@ -119,11 +121,13 @@ class StudioAudioEngine {
   private crossfadeTriggered = false;
   private gaplessEnabled = true;
   private gaplessTriggered = false;
-  private preloadedDeck: 'A' | 'B' | null = null;
+  private preloadedDeckKey: DeckKey | null = null;
   private preloadedUrl: string | null = null;
   private switchingDecks = false;
   private desiredPlaying = false;
   private stallWatchdog: number | null = null;
+  private nativeCrossfadeTimer: number | null = null;
+  private handoffTimer: number | null = null;
 
   private dolbyEnabled = false;
   private dolbyAtmosEnabled = false;
@@ -136,28 +140,59 @@ class StudioAudioEngine {
   private callbacks: AudioEngineCallbacks | null = null;
 
   constructor() {
-    this.deckA = new Audio();
-    this.deckB = new Audio();
-    this.deckA.crossOrigin = 'anonymous';
-    this.deckB.crossOrigin = 'anonymous';
-    this.deckA.preload = 'auto';
-    this.deckB.preload = 'auto';
-    this.deckA.setAttribute('playsinline', 'true');
-    this.deckB.setAttribute('playsinline', 'true');
-    this.deckA.setAttribute('webkit-playsinline', 'true');
-    this.deckB.setAttribute('webkit-playsinline', 'true');
+    this.nativeA = this.createDeckElement(false);
+    this.nativeB = this.createDeckElement(false);
+    this.dspA = this.createDeckElement(true);
+    this.dspB = this.createDeckElement(true);
 
-    const initialGain = this.toPerceptualGain(this.volume);
+    this.bindDeckEvents(this.nativeA, 'nativeA');
+    this.bindDeckEvents(this.nativeB, 'nativeB');
+    this.bindDeckEvents(this.dspA, 'dspA');
+    this.bindDeckEvents(this.dspB, 'dspB');
+    this.bindLifecycleListeners();
+  }
+
+  private createDeckElement(withCors: boolean): HTMLAudioElement {
+    const audio = new Audio();
+    if (withCors) {
+      audio.crossOrigin = 'anonymous';
+    }
+    audio.preload = 'auto';
+    audio.setAttribute('playsinline', 'true');
+    audio.setAttribute('webkit-playsinline', 'true');
     try {
-      this.deckA.volume = initialGain;
-      this.deckB.volume = initialGain;
+      audio.volume = this.toPerceptualGain(this.volume);
     } catch {
       // Ignore read-only element volume on iOS Safari
     }
+    return audio;
+  }
 
-    this.bindDeckEvents(this.deckA, 'A');
-    this.bindDeckEvents(this.deckB, 'B');
-    this.bindLifecycleListeners();
+  private getDeck(key: DeckKey): HTMLAudioElement {
+    switch (key) {
+      case 'nativeA':
+        return this.nativeA;
+      case 'nativeB':
+        return this.nativeB;
+      case 'dspA':
+        return this.dspA;
+      case 'dspB':
+        return this.dspB;
+    }
+  }
+
+  private getAllDecks(): HTMLAudioElement[] {
+    return [this.nativeA, this.nativeB, this.dspA, this.dspB];
+  }
+
+  private isDspDeckKey(key: DeckKey): boolean {
+    return key === 'dspA' || key === 'dspB';
+  }
+
+  private needsWebAudioDsp(): boolean {
+    if (this.dolbyEnabled || this.dolbyAtmosEnabled || this.spatialAudioEnabled) return true;
+    if (Math.abs(this.preampDb) >= 0.05) return true;
+    return this.eqBands.some((b) => Math.abs(b) >= 0.05);
   }
 
   private bindLifecycleListeners() {
@@ -173,8 +208,8 @@ class StudioAudioEngine {
   }
 
   private resumeContextIfPlaying() {
-    const activeEl = this.activeDeck === 'A' ? this.deckA : this.deckB;
-    if (!this.ctx) return;
+    if (!this.ctx || !this.isDspDeckKey(this.activeDeckKey)) return;
+    const activeEl = this.getDeck(this.activeDeckKey);
     if ((this.desiredPlaying || !activeEl.paused) && this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
@@ -187,10 +222,19 @@ class StudioAudioEngine {
     }
   }
 
+  private clearNativeCrossfadeTimer() {
+    if (this.nativeCrossfadeTimer !== null) {
+      window.clearInterval(this.nativeCrossfadeTimer);
+      this.nativeCrossfadeTimer = null;
+    }
+  }
+
   public unlock() {
-    this.ensureAudioGraph();
-    if (this.ctx && this.ctx.state !== 'running') {
-      this.ctx.resume().catch(() => {});
+    if (this.needsWebAudioDsp()) {
+      this.ensureAudioGraph();
+      if (this.ctx && this.ctx.state !== 'running') {
+        this.ctx.resume().catch(() => {});
+      }
     }
   }
 
@@ -198,9 +242,9 @@ class StudioAudioEngine {
     this.callbacks = cb;
   }
 
-  private bindDeckEvents(audio: HTMLAudioElement, deckId: 'A' | 'B') {
+  private bindDeckEvents(audio: HTMLAudioElement, deckKey: DeckKey) {
     const emitPosition = () => {
-      if (this.activeDeck !== deckId) return;
+      if (this.activeDeckKey !== deckKey) return;
       const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
       const cur = audio.currentTime || 0;
       this.callbacks?.onTimeUpdate(cur, dur);
@@ -211,7 +255,7 @@ class StudioAudioEngine {
     audio.addEventListener('seeked', emitPosition);
 
     audio.addEventListener('timeupdate', () => {
-      if (this.activeDeck !== deckId) return;
+      if (this.activeDeckKey !== deckKey) return;
       const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
       const cur = audio.currentTime || 0;
       this.callbacks?.onTimeUpdate(cur, dur);
@@ -243,7 +287,7 @@ class StudioAudioEngine {
     });
 
     audio.addEventListener('ended', () => {
-      if (this.activeDeck !== deckId) return;
+      if (this.activeDeckKey !== deckKey) return;
       this.clearStallWatchdog();
       this.desiredPlaying = false;
       if (!this.crossfadeTriggered && !this.gaplessTriggered) {
@@ -252,24 +296,26 @@ class StudioAudioEngine {
     });
 
     audio.addEventListener('play', () => {
-      if (this.activeDeck === deckId) {
+      if (this.activeDeckKey === deckKey) {
         this.desiredPlaying = true;
-        if (this.ctx && this.ctx.state !== 'running') {
+        if (this.isDspDeckKey(deckKey) && this.ctx && this.ctx.state !== 'running') {
           this.ctx.resume().catch(() => {});
         }
         this.applyVolumeToOutputs();
-        this.applyDolbyGains(true);
-        this.applySpatialGains(true);
-        this.applyAtmosGains(true);
+        if (this.isDspDeckKey(deckKey)) {
+          this.applyDolbyGains(true);
+          this.applySpatialGains(true);
+          this.applyAtmosGains(true);
+        }
         this.callbacks?.onPlayStateChange(true);
       }
     });
 
     audio.addEventListener('playing', () => {
-      if (this.activeDeck === deckId) {
+      if (this.activeDeckKey === deckKey) {
         this.clearStallWatchdog();
         this.desiredPlaying = true;
-        if (this.ctx && this.ctx.state !== 'running') {
+        if (this.isDspDeckKey(deckKey) && this.ctx && this.ctx.state !== 'running') {
           this.ctx.resume().catch(() => {});
         }
         this.callbacks?.onPlayStateChange(true);
@@ -277,12 +323,12 @@ class StudioAudioEngine {
     });
 
     audio.addEventListener('waiting', () => {
-      if (this.activeDeck !== deckId || !this.desiredPlaying || audio.paused) return;
+      if (this.activeDeckKey !== deckKey || !this.desiredPlaying || audio.paused) return;
       this.clearStallWatchdog();
       const stalledAt = audio.currentTime;
       this.stallWatchdog = window.setTimeout(() => {
         if (
-          this.activeDeck === deckId &&
+          this.activeDeckKey === deckKey &&
           this.desiredPlaying &&
           !audio.paused &&
           audio.readyState < 3 &&
@@ -295,7 +341,7 @@ class StudioAudioEngine {
     });
 
     audio.addEventListener('pause', () => {
-      if (this.activeDeck === deckId && !this.switchingDecks) {
+      if (this.activeDeckKey === deckKey && !this.switchingDecks) {
         this.clearStallWatchdog();
         this.desiredPlaying = false;
         this.callbacks?.onPlayStateChange(false);
@@ -303,7 +349,7 @@ class StudioAudioEngine {
     });
 
     audio.addEventListener('error', () => {
-      if (this.activeDeck === deckId && audio.src) {
+      if (this.activeDeckKey === deckKey && audio.src && !this.switchingDecks) {
         this.clearStallWatchdog();
         this.callbacks?.onError('Audio stream unavailable for this track.');
       }
@@ -336,21 +382,20 @@ class StudioAudioEngine {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      // Use 'playback' buffer sizing to avoid CPU underruns/crackling during Android background execution
       this.ctx = new AudioCtx({ latencyHint: 'playback' });
 
-      const srcA = this.ctx.createMediaElementSource(this.deckA);
-      const srcB = this.ctx.createMediaElementSource(this.deckB);
+      const srcA = this.ctx.createMediaElementSource(this.dspA);
+      const srcB = this.ctx.createMediaElementSource(this.dspB);
 
-      this.gainA = this.ctx.createGain();
-      this.gainB = this.ctx.createGain();
-      this.gainA.gain.value = 1;
-      this.gainB.gain.value = 0;
+      this.gainDspA = this.ctx.createGain();
+      this.gainDspB = this.ctx.createGain();
+      this.gainDspA.gain.value = 1;
+      this.gainDspB.gain.value = 0;
 
       this.preampNode = this.ctx.createGain();
       this.preampNode.gain.value = Math.pow(10, this.preampDb / 20);
 
-      // --- Dolby Audio DSP stage (gentle mastering contour + makeup gain, lazy-connected) ---
+      // --- Dolby Audio DSP stage (crisp acoustic contour + gentle leveling, lazy-connected) ---
       this.dolbyDryGain = this.ctx.createGain();
       this.dolbyWetGain = this.ctx.createGain();
       this.dolbyDryGain.gain.value = this.dolbyEnabled ? 0 : 1;
@@ -358,23 +403,29 @@ class StudioAudioEngine {
 
       this.dolbyLowShelf = this.ctx.createBiquadFilter();
       this.dolbyLowShelf.type = 'lowshelf';
-      this.dolbyLowShelf.frequency.value = 85;
-      this.dolbyLowShelf.gain.value = 1.8;
+      this.dolbyLowShelf.frequency.value = 75;
+      this.dolbyLowShelf.gain.value = 1.2;
+
+      const dolbyPresence = this.ctx.createBiquadFilter();
+      dolbyPresence.type = 'peaking';
+      dolbyPresence.frequency.value = 3200;
+      dolbyPresence.Q.value = 0.85;
+      dolbyPresence.gain.value = 1.1;
 
       const dolbyHighShelf = this.ctx.createBiquadFilter();
       dolbyHighShelf.type = 'highshelf';
-      dolbyHighShelf.frequency.value = 10000;
-      dolbyHighShelf.gain.value = 2.0;
+      dolbyHighShelf.frequency.value = 10500;
+      dolbyHighShelf.gain.value = 1.6;
 
       const dolbyCompressor = this.ctx.createDynamicsCompressor();
-      dolbyCompressor.threshold.value = -14;
+      dolbyCompressor.threshold.value = -16;
       dolbyCompressor.knee.value = 20;
-      dolbyCompressor.ratio.value = 1.6;
+      dolbyCompressor.ratio.value = 1.35;
       dolbyCompressor.attack.value = 0.015;
       dolbyCompressor.release.value = 0.24;
 
       const dolbyMakeup = this.ctx.createGain();
-      dolbyMakeup.gain.value = 1.12;
+      dolbyMakeup.gain.value = 1.06;
 
       this.dolbyOut = this.ctx.createGain();
       this.dolbyOut.gain.value = 1;
@@ -387,229 +438,168 @@ class StudioAudioEngine {
         else if (idx === EQ_FREQUENCIES.length - 1) filter.type = 'highshelf';
         else {
           filter.type = 'peaking';
-          filter.Q.value = 1.4;
+          filter.Q.value = 1.15;
         }
         filter.gain.value = this.eqBands[idx] || 0;
         return filter;
       });
 
-      // --- Spatial Audio / 3D HRTF Surround Sound Stage (lazy-connected) ---
+      // --- Spatial Audio (phase-pure 0ms front clarity + Mid/Side surround separation, zero comb-filter delays) ---
       this.spatialDryGain = this.ctx.createGain();
       this.spatialWetGain = this.ctx.createGain();
       this.spatialWetEntry = this.ctx.createGain();
       this.spatialWetEntry.gain.value = 1;
 
-      this.spatialDryGain.gain.value = this.spatialAudioEnabled
-        ? this.dolbyAtmosEnabled
-          ? 0.65
-          : 0
-        : 1;
-      this.spatialWetGain.gain.value = this.spatialAudioEnabled
-        ? this.dolbyAtmosEnabled
-          ? 0.35
-          : 0.82
-        : 0;
+      this.spatialDryGain.gain.value = this.spatialAudioEnabled ? 0.86 : 1;
+      this.spatialWetGain.gain.value = this.spatialAudioEnabled ? (this.dolbyAtmosEnabled ? 0.25 : 0.45) : 0;
 
       this.spatialOut = this.ctx.createGain();
       this.spatialOut.gain.value = 1;
 
-      const spatialPresence = this.ctx.createBiquadFilter();
-      spatialPresence.type = 'peaking';
-      spatialPresence.frequency.value = 2800;
-      spatialPresence.Q.value = 0.9;
-      spatialPresence.gain.value = 1.2;
-
-      const spatialAnchorGain = this.ctx.createGain();
-      spatialAnchorGain.gain.value = 0.62;
-
       const sideHighpass = this.ctx.createBiquadFilter();
       sideHighpass.type = 'highpass';
-      sideHighpass.frequency.value = 140;
+      sideHighpass.frequency.value = 320;
 
       const splitter = this.ctx.createChannelSplitter(2);
       const sideMerger = this.ctx.createChannelMerger(2);
 
+      // Pure Mid/Side L-R difference widening (no delayed comb-filter summing into vocals!)
       const widthPosL = this.ctx.createGain();
-      widthPosL.gain.value = 0.34;
+      widthPosL.gain.value = 0.28;
       const widthInvL = this.ctx.createGain();
-      widthInvL.gain.value = -0.34;
+      widthInvL.gain.value = -0.28;
 
       const widthPosR = this.ctx.createGain();
-      widthPosR.gain.value = 0.34;
+      widthPosR.gain.value = 0.28;
       const widthInvR = this.ctx.createGain();
-      widthInvR.gain.value = -0.34;
+      widthInvR.gain.value = -0.28;
 
-      const delayLS = this.ctx.createDelay(0.06);
-      delayLS.delayTime.value = 0.016;
-      const delayRS = this.ctx.createDelay(0.06);
-      delayRS.delayTime.value = 0.023;
+      const pannerLS = this.createHrtfPanner(-2.4, 0.35, 1.6);
+      const pannerRS = this.createHrtfPanner(2.4, 0.35, 1.6);
+      const sideGainL = this.ctx.createGain();
+      sideGainL.gain.value = 0.22;
+      const sideGainR = this.ctx.createGain();
+      sideGainR.gain.value = 0.22;
 
-      const lpLS = this.ctx.createBiquadFilter();
-      lpLS.type = 'lowpass';
-      lpLS.frequency.value = 5200;
-      const lpRS = this.ctx.createBiquadFilter();
-      lpRS.type = 'lowpass';
-      lpRS.frequency.value = 5200;
-
-      const gainLS = this.ctx.createGain();
-      gainLS.gain.value = 0.4;
-      const gainRS = this.ctx.createGain();
-      gainRS.gain.value = 0.4;
-
-      const pannerLS = this.createHrtfPanner(-2.4, 0.45, 1.7);
-      const pannerRS = this.createHrtfPanner(2.4, 0.45, 1.7);
       this.spatialEngineLabel =
         pannerLS && pannerRS
-          ? '3D HRTF Binaural + Surround Room DSP'
-          : 'Mid/Side Surround + Room Ambience DSP';
+          ? 'Phase-Pure 3D HRTF + Mid/Side Surround'
+          : 'Phase-Pure Mid/Side Surround Stage';
 
       let convolver: ConvolverNode | null = null;
       let roomGain: GainNode | null = null;
+      const roomHp = this.ctx.createBiquadFilter();
+      roomHp.type = 'highpass';
+      roomHp.frequency.value = 480;
       try {
         convolver = this.ctx.createConvolver();
-        convolver.buffer = createSpatialImpulseResponse(this.ctx, 0.36, 0.014, 0.68);
+        convolver.buffer = createSpatialImpulseResponse(this.ctx, 0.28, 0.028, 0.72);
         roomGain = this.ctx.createGain();
-        roomGain.gain.value = 0.24;
+        roomGain.gain.value = 0.1;
       } catch {
         convolver = null;
         roomGain = null;
       }
 
-      // --- Dolby Atmos Soundbar Stage (lazy-connected) ---
+      // --- Dolby Atmos Soundbar (phase-pure front vocal bed + >4.2 kHz overhead HRTF shimmer) ---
       this.atmosDryGain = this.ctx.createGain();
       this.atmosWetGain = this.ctx.createGain();
       this.atmosWetEntry = this.ctx.createGain();
       this.atmosWetEntry.gain.value = 1;
 
-      this.atmosDryGain.gain.value = this.dolbyAtmosEnabled ? 0 : 1;
-      this.atmosWetGain.gain.value = this.dolbyAtmosEnabled ? 0.8 : 0;
+      this.atmosDryGain.gain.value = this.dolbyAtmosEnabled ? 0.84 : 1;
+      this.atmosWetGain.gain.value = this.dolbyAtmosEnabled ? 0.42 : 0;
       this.atmosOut = this.ctx.createGain();
       this.atmosOut.gain.value = 1;
 
       const atmosBassShelf = this.ctx.createBiquadFilter();
       atmosBassShelf.type = 'lowshelf';
-      atmosBassShelf.frequency.value = 80;
-      atmosBassShelf.gain.value = 2.2;
+      atmosBassShelf.frequency.value = 65;
+      atmosBassShelf.gain.value = 1.4;
 
-      const atmosVocalCenter = this.ctx.createBiquadFilter();
-      atmosVocalCenter.type = 'peaking';
-      atmosVocalCenter.frequency.value = 2900;
-      atmosVocalCenter.Q.value = 1.0;
-      atmosVocalCenter.gain.value = 1.4;
-
-      const atmosCenterGain = this.ctx.createGain();
-      atmosCenterGain.gain.value = 0.58;
+      const atmosBassGain = this.ctx.createGain();
+      atmosBassGain.gain.value = 0.22;
 
       const atmosSideHp = this.ctx.createBiquadFilter();
       atmosSideHp.type = 'highpass';
-      atmosSideHp.frequency.value = 160;
+      atmosSideHp.frequency.value = 280;
 
       const atmosSplitter = this.ctx.createChannelSplitter(2);
       const atmosSideMerger = this.ctx.createChannelMerger(2);
 
       const atmosWidthPosL = this.ctx.createGain();
-      atmosWidthPosL.gain.value = 0.36;
+      atmosWidthPosL.gain.value = 0.26;
       const atmosWidthInvL = this.ctx.createGain();
-      atmosWidthInvL.gain.value = -0.36;
+      atmosWidthInvL.gain.value = -0.26;
 
       const atmosWidthPosR = this.ctx.createGain();
-      atmosWidthPosR.gain.value = 0.36;
+      atmosWidthPosR.gain.value = 0.26;
       const atmosWidthInvR = this.ctx.createGain();
-      atmosWidthInvR.gain.value = -0.36;
+      atmosWidthInvR.gain.value = -0.26;
 
+      // Overhead height drivers strictly above 4.2 kHz so mid-band vocals stay 100% crisp
       const atmosHeightHpL = this.ctx.createBiquadFilter();
       atmosHeightHpL.type = 'highpass';
-      atmosHeightHpL.frequency.value = 1350;
+      atmosHeightHpL.frequency.value = 4200;
       const atmosHeightHpR = this.ctx.createBiquadFilter();
       atmosHeightHpR.type = 'highpass';
-      atmosHeightHpR.frequency.value = 1350;
-
-      const atmosAirShelfL = this.ctx.createBiquadFilter();
-      atmosAirShelfL.type = 'highshelf';
-      atmosAirShelfL.frequency.value = 10500;
-      atmosAirShelfL.gain.value = 2.0;
-      const atmosAirShelfR = this.ctx.createBiquadFilter();
-      atmosAirShelfR.type = 'highshelf';
-      atmosAirShelfR.frequency.value = 10500;
-      atmosAirShelfR.gain.value = 2.0;
-
-      const delayTopL = this.ctx.createDelay(0.05);
-      delayTopL.delayTime.value = 0.009;
-      const delayTopR = this.ctx.createDelay(0.05);
-      delayTopR.delayTime.value = 0.014;
+      atmosHeightHpR.frequency.value = 4200;
 
       const gainTopL = this.ctx.createGain();
-      gainTopL.gain.value = 0.44;
+      gainTopL.gain.value = 0.24;
       const gainTopR = this.ctx.createGain();
-      gainTopR.gain.value = 0.44;
+      gainTopR.gain.value = 0.24;
 
-      const pannerTopL = this.createHrtfPanner(-1.65, 2.85, 0.25);
-      const pannerTopR = this.createHrtfPanner(1.65, 2.85, 0.25);
-
-      const delayAtmosSurL = this.ctx.createDelay(0.06);
-      delayAtmosSurL.delayTime.value = 0.018;
-      const delayAtmosSurR = this.ctx.createDelay(0.06);
-      delayAtmosSurR.delayTime.value = 0.025;
-
-      const lpAtmosSurL = this.ctx.createBiquadFilter();
-      lpAtmosSurL.type = 'lowpass';
-      lpAtmosSurL.frequency.value = 5800;
-      const lpAtmosSurR = this.ctx.createBiquadFilter();
-      lpAtmosSurR.type = 'lowpass';
-      lpAtmosSurR.frequency.value = 5800;
-
-      const gainAtmosSurL = this.ctx.createGain();
-      gainAtmosSurL.gain.value = 0.34;
-      const gainAtmosSurR = this.ctx.createGain();
-      gainAtmosSurR.gain.value = 0.34;
-
-      const pannerAtmosSurL = this.createHrtfPanner(-2.7, 0.85, 1.6);
-      const pannerAtmosSurR = this.createHrtfPanner(2.7, 0.85, 1.6);
+      const pannerTopL = this.createHrtfPanner(-1.6, 2.8, 0.25);
+      const pannerTopR = this.createHrtfPanner(1.6, 2.8, 0.25);
 
       this.atmosEngineLabel =
         pannerTopL && pannerTopR
-          ? '3D Object Audio + Upward-Firing Overhead HRTF Drivers'
-          : '3D Object Soundbar + Overhead Dispersion DSP';
+          ? 'Phase-Pure 3D Object + Overhead HRTF Drivers'
+          : 'Phase-Pure 3D Soundbar + Height Air DSP';
 
       let atmosConvolver: ConvolverNode | null = null;
       let atmosRoomGain: GainNode | null = null;
+      const atmosRoomHp = this.ctx.createBiquadFilter();
+      atmosRoomHp.type = 'highpass';
+      atmosRoomHp.frequency.value = 550;
       try {
         atmosConvolver = this.ctx.createConvolver();
-        atmosConvolver.buffer = createSpatialImpulseResponse(this.ctx, 0.42, 0.016, 0.64);
+        atmosConvolver.buffer = createSpatialImpulseResponse(this.ctx, 0.32, 0.032, 0.7);
         atmosRoomGain = this.ctx.createGain();
-        atmosRoomGain.gain.value = 0.24;
+        atmosRoomGain.gain.value = 0.1;
       } catch {
         atmosConvolver = null;
         atmosRoomGain = null;
       }
 
-      // Transparent master peak safety limiter (prevents clipping > -0.5 dBFS without squashing dynamic music)
+      // Transparent master peak safety limiter (-0.3 dBFS)
       this.safetyLimiter = this.ctx.createDynamicsCompressor();
-      this.safetyLimiter.threshold.value = -0.5;
-      this.safetyLimiter.knee.value = 3;
+      this.safetyLimiter.threshold.value = -0.3;
+      this.safetyLimiter.knee.value = 2;
       this.safetyLimiter.ratio.value = 20;
       this.safetyLimiter.attack.value = 0.001;
-      this.safetyLimiter.release.value = 0.08;
+      this.safetyLimiter.release.value = 0.06;
 
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 128;
       this.analyser.smoothingTimeConstant = 0.82;
 
       this.masterGain = this.ctx.createGain();
-      const gainVal = this.toPerceptualGain(this.volume * this.sleepRatio);
-      this.masterGain.gain.value = gainVal;
+      this.masterGain.gain.value = this.toPerceptualGain(this.volume * this.sleepRatio);
 
       // Wire Decks -> Preamp -> Dolby Dry
-      srcA.connect(this.gainA);
-      srcB.connect(this.gainB);
-      this.gainA.connect(this.preampNode);
-      this.gainB.connect(this.preampNode);
+      srcA.connect(this.gainDspA);
+      srcB.connect(this.gainDspB);
+      this.gainDspA.connect(this.preampNode);
+      this.gainDspB.connect(this.preampNode);
 
       this.preampNode.connect(this.dolbyDryGain);
       this.dolbyDryGain.connect(this.dolbyOut);
 
-      // Build Dolby wet internals (only connected from preampNode when dolbyEnabled = true)
-      this.dolbyLowShelf.connect(dolbyHighShelf);
+      // Dolby wet internals (lazy-connected)
+      this.dolbyLowShelf.connect(dolbyPresence);
+      dolbyPresence.connect(dolbyHighShelf);
       dolbyHighShelf.connect(dolbyCompressor);
       dolbyCompressor.connect(dolbyMakeup);
       dolbyMakeup.connect(this.dolbyWetGain);
@@ -626,11 +616,7 @@ class StudioAudioEngine {
       this.eqOutNode.connect(this.spatialDryGain);
       this.spatialDryGain.connect(this.spatialOut);
 
-      // Build Spatial wet internals (only connected from eqOutNode when spatialAudioEnabled = true)
-      this.spatialWetEntry.connect(spatialPresence);
-      spatialPresence.connect(spatialAnchorGain);
-      spatialAnchorGain.connect(this.spatialWetGain);
-
+      // Spatial wet internals (lazy-connected)
       this.spatialWetEntry.connect(sideHighpass);
       sideHighpass.connect(splitter);
 
@@ -645,28 +631,19 @@ class StudioAudioEngine {
       widthInvR.connect(sideMerger, 0, 0);
       sideMerger.connect(this.spatialWetGain);
 
-      splitter.connect(delayLS, 0);
-      delayLS.connect(lpLS);
-      if (pannerLS) {
-        lpLS.connect(pannerLS);
-        pannerLS.connect(gainLS);
-      } else {
-        lpLS.connect(gainLS);
-      }
-      gainLS.connect(this.spatialWetGain);
+      if (pannerLS && pannerRS) {
+        splitter.connect(pannerLS, 0);
+        pannerLS.connect(sideGainL);
+        sideGainL.connect(this.spatialWetGain);
 
-      splitter.connect(delayRS, 1);
-      delayRS.connect(lpRS);
-      if (pannerRS) {
-        lpRS.connect(pannerRS);
-        pannerRS.connect(gainRS);
-      } else {
-        lpRS.connect(gainRS);
+        splitter.connect(pannerRS, 1);
+        pannerRS.connect(sideGainR);
+        sideGainR.connect(this.spatialWetGain);
       }
-      gainRS.connect(this.spatialWetGain);
 
       if (convolver && roomGain) {
-        sideHighpass.connect(convolver);
+        this.spatialWetEntry.connect(roomHp);
+        roomHp.connect(convolver);
         convolver.connect(roomGain);
         roomGain.connect(this.spatialWetGain);
       }
@@ -677,11 +654,10 @@ class StudioAudioEngine {
       this.spatialOut.connect(this.atmosDryGain);
       this.atmosDryGain.connect(this.atmosOut);
 
-      // Build Atmos wet internals (only connected from spatialOut when dolbyAtmosEnabled = true)
+      // Atmos wet internals (lazy-connected)
       this.atmosWetEntry.connect(atmosBassShelf);
-      atmosBassShelf.connect(atmosVocalCenter);
-      atmosVocalCenter.connect(atmosCenterGain);
-      atmosCenterGain.connect(this.atmosWetGain);
+      atmosBassShelf.connect(atmosBassGain);
+      atmosBassGain.connect(this.atmosWetGain);
 
       this.atmosWetEntry.connect(atmosSideHp);
       atmosSideHp.connect(atmosSplitter);
@@ -698,73 +674,48 @@ class StudioAudioEngine {
       atmosSideMerger.connect(this.atmosWetGain);
 
       atmosSplitter.connect(atmosHeightHpL, 0);
-      atmosHeightHpL.connect(atmosAirShelfL);
-      atmosAirShelfL.connect(delayTopL);
       if (pannerTopL) {
-        delayTopL.connect(pannerTopL);
+        atmosHeightHpL.connect(pannerTopL);
         pannerTopL.connect(gainTopL);
       } else {
-        delayTopL.connect(gainTopL);
+        atmosHeightHpL.connect(gainTopL);
       }
       gainTopL.connect(this.atmosWetGain);
 
       atmosSplitter.connect(atmosHeightHpR, 1);
-      atmosHeightHpR.connect(atmosAirShelfR);
-      atmosAirShelfR.connect(delayTopR);
       if (pannerTopR) {
-        delayTopR.connect(pannerTopR);
+        atmosHeightHpR.connect(pannerTopR);
         pannerTopR.connect(gainTopR);
       } else {
-        delayTopR.connect(gainTopR);
+        atmosHeightHpR.connect(gainTopR);
       }
       gainTopR.connect(this.atmosWetGain);
 
-      atmosSplitter.connect(delayAtmosSurL, 0);
-      delayAtmosSurL.connect(lpAtmosSurL);
-      if (pannerAtmosSurL) {
-        lpAtmosSurL.connect(pannerAtmosSurL);
-        pannerAtmosSurL.connect(gainAtmosSurL);
-      } else {
-        lpAtmosSurL.connect(gainAtmosSurL);
-      }
-      gainAtmosSurL.connect(this.atmosWetGain);
-
-      atmosSplitter.connect(delayAtmosSurR, 1);
-      delayAtmosSurR.connect(lpAtmosSurR);
-      if (pannerAtmosSurR) {
-        lpAtmosSurR.connect(pannerAtmosSurR);
-        pannerAtmosSurR.connect(gainAtmosSurR);
-      } else {
-        lpAtmosSurR.connect(gainAtmosSurR);
-      }
-      gainAtmosSurR.connect(this.atmosWetGain);
-
       if (atmosConvolver && atmosRoomGain) {
-        atmosSideHp.connect(atmosConvolver);
+        this.atmosWetEntry.connect(atmosRoomHp);
+        atmosRoomHp.connect(atmosConvolver);
         atmosConvolver.connect(atmosRoomGain);
         atmosRoomGain.connect(this.atmosWetGain);
       }
 
       this.atmosWetGain.connect(this.atmosOut);
 
-      // Wire Atmos Out -> Analyser -> Transparent Peak Limiter -> Master Gain -> Destination
+      // Wire Atmos Out -> Analyser -> Safety Limiter -> Master Gain -> Destination
       this.atmosOut.connect(this.analyser);
       this.analyser.connect(this.safetyLimiter);
       this.safetyLimiter.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
-      // Connect active DSP subgraphs only if enabled
       this.syncDspBranchConnections(true);
 
-      // Keep HTMLMediaElement volume at 1 & unmuted so Android keeps MediaSession Audio Focus active
       try {
-        this.deckA.volume = 1;
-        this.deckB.volume = 1;
+        this.dspA.volume = 1;
+        this.dspB.volume = 1;
       } catch {
         // Ignore read-only element volume on iOS
       }
-      this.deckA.muted = false;
-      this.deckB.muted = false;
+      this.dspA.muted = false;
+      this.dspB.muted = false;
 
       this.ctx.addEventListener('statechange', () => {
         if (!this.ctx) return;
@@ -773,9 +724,8 @@ class StudioAudioEngine {
           this.applyDolbyGains(true);
           this.applySpatialGains(true);
           this.applyAtmosGains(true);
-        } else {
-          // Recover automatically if Chrome/Android suspended/interrupted AudioContext during active playback
-          const activeEl = this.activeDeck === 'A' ? this.deckA : this.deckB;
+        } else if (this.isDspDeckKey(this.activeDeckKey)) {
+          const activeEl = this.getDeck(this.activeDeckKey);
           if (this.desiredPlaying && !activeEl.paused) {
             this.ctx.resume().catch(() => {});
           }
@@ -784,7 +734,6 @@ class StudioAudioEngine {
 
       this.isGraphConnected = true;
     } catch {
-      // Fallback gracefully to direct HTML5 audio if Web Audio graph is restricted
       this.isGraphConnected = false;
     }
   }
@@ -792,7 +741,6 @@ class StudioAudioEngine {
   private syncDspBranchConnections(immediate = false) {
     if (!this.ctx) return;
 
-    // 1. Dolby branch
     if (this.preampNode && this.dolbyLowShelf) {
       if (this.dolbyDisconnectTimer !== null) {
         window.clearTimeout(this.dolbyDisconnectTimer);
@@ -819,7 +767,6 @@ class StudioAudioEngine {
       }
     }
 
-    // 2. Spatial branch
     if (this.eqOutNode && this.spatialWetEntry) {
       if (this.spatialDisconnectTimer !== null) {
         window.clearTimeout(this.spatialDisconnectTimer);
@@ -846,7 +793,6 @@ class StudioAudioEngine {
       }
     }
 
-    // 3. Atmos branch
     if (this.spatialOut && this.atmosWetEntry) {
       if (this.atmosDisconnectTimer !== null) {
         window.clearTimeout(this.atmosDisconnectTimer);
@@ -912,8 +858,8 @@ class StudioAudioEngine {
 
   private applySpatialGains(immediate = false) {
     this.syncDspBranchConnections(immediate);
-    const dryTarget = this.spatialAudioEnabled ? (this.dolbyAtmosEnabled ? 0.65 : 0) : 1;
-    const wetTarget = this.spatialAudioEnabled ? (this.dolbyAtmosEnabled ? 0.35 : 0.82) : 0;
+    const dryTarget = this.spatialAudioEnabled ? 0.86 : 1;
+    const wetTarget = this.spatialAudioEnabled ? (this.dolbyAtmosEnabled ? 0.25 : 0.45) : 0;
     this.setCrossfadeGainPair(this.spatialDryGain, this.spatialWetGain, dryTarget, wetTarget, immediate);
   }
 
@@ -922,8 +868,8 @@ class StudioAudioEngine {
     this.setCrossfadeGainPair(
       this.atmosDryGain,
       this.atmosWetGain,
-      this.dolbyAtmosEnabled ? 0 : 1,
-      this.dolbyAtmosEnabled ? 0.8 : 0,
+      this.dolbyAtmosEnabled ? 0.84 : 1,
+      this.dolbyAtmosEnabled ? 0.42 : 0,
       immediate
     );
   }
@@ -932,7 +878,6 @@ class StudioAudioEngine {
     const clamped = Math.max(0, Math.min(1, vol));
     if (clamped === 0) return 0;
     if (clamped === 1) return 1;
-    // Gentle linear-leaning curve prevents unexpected volume reduction on mid-high levels
     return Math.pow(clamped, 1.15);
   }
 
@@ -941,14 +886,24 @@ class StudioAudioEngine {
     const gainVal = this.toPerceptualGain(effectiveVol);
     const isZero = effectiveVol === 0;
 
-    if (this.isGraphConnected && this.masterGain && this.ctx) {
-      // Never set element.muted = true or lower element.volume when Web Audio masterGain is active;
-      // muting the HTMLMediaElement can drop Android background Audio Focus!
-      this.deckA.muted = false;
-      this.deckB.muted = false;
+    // Native decks control volume directly (never muted unless zero)
+    this.nativeA.muted = isZero;
+    this.nativeB.muted = isZero;
+    if (this.nativeCrossfadeTimer === null) {
       try {
-        if (this.deckA.volume !== 1) this.deckA.volume = 1;
-        if (this.deckB.volume !== 1) this.deckB.volume = 1;
+        this.nativeA.volume = gainVal;
+        this.nativeB.volume = gainVal;
+      } catch {
+        // Ignore read-only volume on iOS
+      }
+    }
+
+    if (this.isGraphConnected && this.masterGain && this.ctx) {
+      this.dspA.muted = false;
+      this.dspB.muted = false;
+      try {
+        if (this.dspA.volume !== 1) this.dspA.volume = 1;
+        if (this.dspB.volume !== 1) this.dspB.volume = 1;
       } catch {
         // Ignore on iOS Safari
       }
@@ -965,105 +920,219 @@ class StudioAudioEngine {
         this.masterGain.gain.setValueAtTime(gainVal, now);
         this.masterGain.gain.value = gainVal;
       }
-    } else {
-      this.deckA.muted = isZero;
-      this.deckB.muted = isZero;
-      try {
-        this.deckA.volume = gainVal;
-        this.deckB.volume = gainVal;
-      } catch {
-        // Ignore on iOS Safari if Web Audio was unavailable
+    }
+  }
+
+  private scheduleModeHandoffCheck() {
+    if (this.handoffTimer !== null) {
+      window.clearTimeout(this.handoffTimer);
+    }
+    this.handoffTimer = window.setTimeout(() => {
+      this.handoffTimer = null;
+      this.syncActiveDeckModeIfNeeded();
+    }, 120);
+  }
+
+  private async syncActiveDeckModeIfNeeded() {
+    if (!this.currentUrl) return;
+    const wantDsp = this.needsWebAudioDsp();
+    const currentlyDsp = this.isDspDeckKey(this.activeDeckKey);
+    if (wantDsp === currentlyDsp) return;
+
+    const currentEl = this.getDeck(this.activeDeckKey);
+    const wasPlaying = !currentEl.paused;
+    const position = currentEl.currentTime || 0;
+
+    if (wantDsp) {
+      this.ensureAudioGraph();
+      if (!this.isGraphConnected) return;
+    }
+
+    const targetKey: DeckKey = wantDsp ? 'dspA' : 'nativeA';
+    const targetEl = this.getDeck(targetKey);
+
+    this.switchingDecks = true;
+    try {
+      this.clearNativeCrossfadeTimer();
+      for (const d of this.getAllDecks()) {
+        if (d !== targetEl) {
+          d.pause();
+        }
       }
+      if (this.preloadedDeckKey === targetKey || (this.preloadedDeckKey && this.isDspDeckKey(this.preloadedDeckKey) !== wantDsp)) {
+        this.preloadedDeckKey = null;
+        this.preloadedUrl = null;
+      }
+      this.activeDeckKey = targetKey;
+
+      targetEl.src = this.currentUrl;
+      targetEl.load();
+
+      const seekToPosition = () => {
+        if (position > 0.05 && Number.isFinite(targetEl.duration) && position < targetEl.duration) {
+          try {
+            targetEl.currentTime = position;
+          } catch {
+            // ignore
+          }
+        }
+      };
+
+      if (targetEl.readyState >= 1) {
+        seekToPosition();
+      } else {
+        targetEl.addEventListener('loadedmetadata', seekToPosition, { once: true });
+      }
+
+      if (wantDsp && this.ctx && this.gainDspA && this.gainDspB) {
+        const now = this.ctx.currentTime;
+        this.gainDspA.gain.cancelScheduledValues(now);
+        this.gainDspA.gain.setValueAtTime(1, now);
+        this.gainDspA.gain.value = 1;
+        this.gainDspB.gain.cancelScheduledValues(now);
+        this.gainDspB.gain.setValueAtTime(0, now);
+        this.gainDspB.gain.value = 0;
+      }
+
+      this.applyVolumeToOutputs();
+      if (wantDsp) {
+        this.applyDolbyGains(true);
+        this.applySpatialGains(true);
+        this.applyAtmosGains(true);
+      }
+
+      if (wasPlaying) {
+        try {
+          await targetEl.play();
+        } catch {
+          // If DSP deck fails (e.g. strict CORS stream), revert cleanly to native pass-through
+          if (wantDsp) {
+            this.activeDeckKey = 'nativeA';
+            this.nativeA.src = this.currentUrl;
+            this.nativeA.load();
+            if (position > 0.05) {
+              this.nativeA.addEventListener(
+                'loadedmetadata',
+                () => {
+                  try {
+                    this.nativeA.currentTime = position;
+                  } catch {
+                    // ignore
+                  }
+                },
+                { once: true }
+              );
+            }
+            await this.nativeA.play().catch(() => {});
+          }
+        }
+      }
+    } finally {
+      this.switchingDecks = false;
     }
   }
 
   public preloadNextUrl(url: string | null) {
     if (!url || !this.gaplessEnabled || this.crossfadeSeconds > 0) return;
-    // Skip dual-deck standby preloading while hidden in background so track change stays on unlocked deck
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
 
-    const standbyId: 'A' | 'B' = this.activeDeck === 'A' ? 'B' : 'A';
-    const standbyDeck = standbyId === 'A' ? this.deckA : this.deckB;
-    const standbyGain = standbyId === 'A' ? this.gainA : this.gainB;
+    const wantDsp = this.needsWebAudioDsp() && this.isGraphConnected;
+    const standbyKey: DeckKey = wantDsp
+      ? this.activeDeckKey === 'dspA'
+        ? 'dspB'
+        : 'dspA'
+      : this.activeDeckKey === 'nativeA'
+      ? 'nativeB'
+      : 'nativeA';
 
+    const standbyDeck = this.getDeck(standbyKey);
     if (!standbyDeck.paused) return;
-    if (this.preloadedDeck === standbyId && this.preloadedUrl === url) return;
+    if (this.preloadedDeckKey === standbyKey && this.preloadedUrl === url) return;
 
     try {
-      if (standbyGain && this.ctx) {
-        standbyGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      if (wantDsp && this.ctx) {
+        const standbyGain = standbyKey === 'dspA' ? this.gainDspA : this.gainDspB;
+        if (standbyGain) standbyGain.gain.setValueAtTime(0, this.ctx.currentTime);
       }
       standbyDeck.src = url;
       standbyDeck.preload = 'auto';
       standbyDeck.load();
-      this.preloadedDeck = standbyId;
+      this.preloadedDeckKey = standbyKey;
       this.preloadedUrl = url;
     } catch {
-      this.preloadedDeck = null;
+      this.preloadedDeckKey = null;
       this.preloadedUrl = null;
     }
   }
 
   public async playUrl(url: string, withCrossfade = false): Promise<void> {
-    this.ensureAudioGraph();
-    if (this.ctx && this.ctx.state !== 'running') {
-      this.ctx.resume().catch(() => {});
+    this.currentUrl = url;
+    const wantDsp = this.needsWebAudioDsp();
+    if (wantDsp) {
+      this.ensureAudioGraph();
+      if (this.ctx && this.ctx.state !== 'running') {
+        this.ctx.resume().catch(() => {});
+      }
     }
+    const useDsp = wantDsp && this.isGraphConnected;
 
     const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const useCrossfade = withCrossfade && !isHidden && this.crossfadeSeconds > 0;
 
-    const prevActiveDeck = this.activeDeck;
-    const outgoingDeck = prevActiveDeck === 'A' ? this.deckA : this.deckB;
+    const prevKey = this.activeDeckKey;
+    const outgoingDeck = this.getDeck(prevKey);
 
-    // In background, always stay on the currently unlocked HTMLAudioElement so Android never blocks deck swaps
     const canGaplessSwap =
       !isHidden &&
       !useCrossfade &&
       this.gaplessEnabled &&
-      this.preloadedDeck !== null &&
-      this.preloadedDeck !== prevActiveDeck &&
+      this.preloadedDeckKey !== null &&
+      this.preloadedDeckKey !== prevKey &&
+      this.isDspDeckKey(this.preloadedDeckKey) === useDsp &&
       this.preloadedUrl === url &&
-      (this.preloadedDeck === 'A' ? this.deckA : this.deckB).readyState >= 2;
+      this.getDeck(this.preloadedDeckKey).readyState >= 2;
 
-    const incomingId: 'A' | 'B' = canGaplessSwap
-      ? this.preloadedDeck!
-      : useCrossfade
-        ? prevActiveDeck === 'A'
-          ? 'B'
-          : 'A'
-        : prevActiveDeck;
+    let incomingKey: DeckKey;
+    if (canGaplessSwap && this.preloadedDeckKey) {
+      incomingKey = this.preloadedDeckKey;
+    } else if (useDsp) {
+      if (useCrossfade && prevKey === 'dspA') incomingKey = 'dspB';
+      else incomingKey = 'dspA';
+    } else {
+      if (useCrossfade && prevKey === 'nativeA') incomingKey = 'nativeB';
+      else incomingKey = 'nativeA';
+    }
 
-    const incomingDeck = incomingId === 'A' ? this.deckA : this.deckB;
-    const incomingGain = incomingId === 'A' ? this.gainA : this.gainB;
-    const otherGain = incomingId === 'A' ? this.gainB : this.gainA;
-    const outgoingGain = prevActiveDeck === 'A' ? this.gainA : this.gainB;
+    const incomingDeck = this.getDeck(incomingKey);
 
     this.crossfadeTriggered = false;
     this.gaplessTriggered = false;
     this.clearStallWatchdog();
+    this.clearNativeCrossfadeTimer();
     this.desiredPlaying = true;
     this.switchingDecks = true;
 
     try {
-      if (!useCrossfade) {
-        outgoingDeck.pause();
-        outgoingDeck.currentTime = 0;
-        const otherDeck = incomingId === 'A' ? this.deckB : this.deckA;
-        otherDeck.pause();
+      if (!useCrossfade || this.isDspDeckKey(prevKey) !== useDsp) {
+        for (const d of this.getAllDecks()) {
+          if (d !== incomingDeck) {
+            d.pause();
+            d.currentTime = 0;
+          }
+        }
       }
 
-      this.activeDeck = incomingId;
+      this.activeDeckKey = incomingKey;
 
       if (canGaplessSwap) {
         if (incomingDeck.currentTime > 0.05) {
           incomingDeck.currentTime = 0;
         }
-        this.preloadedDeck = null;
+        this.preloadedDeckKey = null;
         this.preloadedUrl = null;
       } else {
-        if (this.preloadedDeck === incomingId) {
-          this.preloadedDeck = null;
+        if (this.preloadedDeckKey === incomingKey) {
+          this.preloadedDeckKey = null;
           this.preloadedUrl = null;
         }
         incomingDeck.src = url;
@@ -1071,23 +1140,27 @@ class StudioAudioEngine {
       }
 
       this.applyVolumeToOutputs();
-      this.applyDolbyGains(true);
-      this.applySpatialGains(true);
-      this.applyAtmosGains(true);
 
-      if (this.ctx && incomingGain && otherGain && outgoingGain) {
+      if (useDsp && this.ctx && this.gainDspA && this.gainDspB) {
+        this.applyDolbyGains(true);
+        this.applySpatialGains(true);
+        this.applyAtmosGains(true);
+
+        const incomingGain = incomingKey === 'dspA' ? this.gainDspA : this.gainDspB;
+        const otherGain = incomingKey === 'dspA' ? this.gainDspB : this.gainDspA;
         const now = this.ctx.currentTime;
-        if (useCrossfade && incomingId !== prevActiveDeck && !outgoingDeck.paused) {
+
+        if (useCrossfade && incomingKey !== prevKey && !outgoingDeck.paused && this.isDspDeckKey(prevKey)) {
           incomingGain.gain.cancelScheduledValues(now);
           incomingGain.gain.setValueAtTime(0.001, now);
           incomingGain.gain.linearRampToValueAtTime(1, now + this.crossfadeSeconds);
 
-          outgoingGain.gain.cancelScheduledValues(now);
-          outgoingGain.gain.setValueAtTime(outgoingGain.gain.value || 1, now);
-          outgoingGain.gain.linearRampToValueAtTime(0.001, now + this.crossfadeSeconds);
+          otherGain.gain.cancelScheduledValues(now);
+          otherGain.gain.setValueAtTime(otherGain.gain.value || 1, now);
+          otherGain.gain.linearRampToValueAtTime(0.001, now + this.crossfadeSeconds);
 
           window.setTimeout(() => {
-            if (this.activeDeck === incomingId) {
+            if (this.activeDeckKey === incomingKey) {
               outgoingDeck.pause();
               outgoingDeck.currentTime = 0;
             }
@@ -1100,31 +1173,55 @@ class StudioAudioEngine {
           otherGain.gain.setValueAtTime(0, now);
           otherGain.gain.value = 0;
         }
+      } else if (!useDsp && useCrossfade && incomingKey !== prevKey && !outgoingDeck.paused && !this.isDspDeckKey(prevKey)) {
+        // Smooth native volume crossfade without touching Web Audio
+        try {
+          incomingDeck.volume = 0.01;
+        } catch {
+          // ignore
+        }
+        const startMs = performance.now();
+        const totalMs = this.crossfadeSeconds * 1000;
+        this.nativeCrossfadeTimer = window.setInterval(() => {
+          const p = Math.min(1, (performance.now() - startMs) / totalMs);
+          const targetGain = this.toPerceptualGain(Math.max(0, Math.min(1, this.volume * this.sleepRatio)));
+          try {
+            incomingDeck.volume = targetGain * p;
+            outgoingDeck.volume = targetGain * (1 - p);
+          } catch {
+            // ignore
+          }
+          if (p >= 1) {
+            this.clearNativeCrossfadeTimer();
+            if (this.activeDeckKey === incomingKey) {
+              outgoingDeck.pause();
+              outgoingDeck.currentTime = 0;
+              this.applyVolumeToOutputs();
+            }
+          }
+        }, 50);
       }
 
       try {
         await incomingDeck.play();
       } catch (err) {
-        // If cold standby deck was blocked by background autoplay restriction, fall back to already-unlocked deck
-        if (incomingId !== prevActiveDeck) {
+        if (incomingKey !== prevKey) {
           outgoingDeck.pause();
           outgoingDeck.currentTime = 0;
-          this.activeDeck = prevActiveDeck;
-          outgoingDeck.src = url;
-          outgoingDeck.load();
-          if (this.ctx && outgoingGain && otherGain) {
-            const now = this.ctx.currentTime;
-            outgoingGain.gain.cancelScheduledValues(now);
-            outgoingGain.gain.setValueAtTime(1, now);
-            outgoingGain.gain.value = 1;
-            const standbyGain = prevActiveDeck === 'A' ? this.gainB : this.gainA;
-            if (standbyGain) {
-              standbyGain.gain.cancelScheduledValues(now);
-              standbyGain.gain.setValueAtTime(0, now);
-              standbyGain.gain.value = 0;
-            }
-          }
-          await outgoingDeck.play();
+          const fallbackKey: DeckKey = this.isDspDeckKey(prevKey) && !useDsp ? 'nativeA' : prevKey;
+          const fallbackDeck = this.getDeck(fallbackKey);
+          this.activeDeckKey = fallbackKey;
+          fallbackDeck.src = url;
+          fallbackDeck.load();
+          this.applyVolumeToOutputs();
+          await fallbackDeck.play();
+        } else if (useDsp) {
+          // Fallback to native deck if CORS/WebAudio fails on specific stream
+          this.activeDeckKey = 'nativeA';
+          this.nativeA.src = url;
+          this.nativeA.load();
+          this.applyVolumeToOutputs();
+          await this.nativeA.play();
         } else {
           throw err;
         }
@@ -1133,28 +1230,28 @@ class StudioAudioEngine {
       this.switchingDecks = false;
     }
 
-    if (this.ctx && this.ctx.state !== 'running') {
+    if (this.isDspDeckKey(this.activeDeckKey) && this.ctx && this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
     this.applyVolumeToOutputs();
-    this.applyDolbyGains(true);
-    this.applySpatialGains(true);
-    this.applyAtmosGains(true);
   }
 
   public async togglePlay(shouldPlay?: boolean): Promise<boolean> {
-    this.ensureAudioGraph();
-    if (this.ctx && this.ctx.state !== 'running') {
-      this.ctx.resume().catch(() => {});
+    if (this.needsWebAudioDsp()) {
+      this.ensureAudioGraph();
+      if (this.ctx && this.ctx.state !== 'running') {
+        this.ctx.resume().catch(() => {});
+      }
     }
-    const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
-    const activeGain = this.activeDeck === 'A' ? this.gainA : this.gainB;
-    const otherGain = this.activeDeck === 'A' ? this.gainB : this.gainA;
+    const deck = this.getDeck(this.activeDeckKey);
     const playTarget = typeof shouldPlay === 'boolean' ? shouldPlay : deck.paused;
+
     if (playTarget) {
       if (deck.src) {
         this.desiredPlaying = true;
-        if (this.ctx && activeGain && otherGain) {
+        if (this.isDspDeckKey(this.activeDeckKey) && this.ctx && this.gainDspA && this.gainDspB) {
+          const activeGain = this.activeDeckKey === 'dspA' ? this.gainDspA : this.gainDspB;
+          const otherGain = this.activeDeckKey === 'dspA' ? this.gainDspB : this.gainDspA;
           const now = this.ctx.currentTime;
           activeGain.gain.cancelScheduledValues(now);
           activeGain.gain.setValueAtTime(1, now);
@@ -1164,27 +1261,25 @@ class StudioAudioEngine {
           otherGain.gain.value = 0;
         }
         await deck.play();
-        if (this.ctx && this.ctx.state !== 'running') {
+        if (this.isDspDeckKey(this.activeDeckKey) && this.ctx && this.ctx.state !== 'running') {
           this.ctx.resume().catch(() => {});
         }
         this.applyVolumeToOutputs();
-        this.applyDolbyGains(true);
-        this.applySpatialGains(true);
-        this.applyAtmosGains(true);
       }
       return true;
     } else {
       this.desiredPlaying = false;
       this.clearStallWatchdog();
-      deck.pause();
-      this.deckA.pause();
-      this.deckB.pause();
+      this.clearNativeCrossfadeTimer();
+      for (const d of this.getAllDecks()) {
+        d.pause();
+      }
       return false;
     }
   }
 
   public seek(seconds: number): { position: number; duration: number } {
-    const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
+    const deck = this.getDeck(this.activeDeckKey);
     const dur = Number.isFinite(deck.duration) ? deck.duration : 0;
     if (dur > 0) {
       const clamped = Math.max(0, Math.min(dur, seconds));
@@ -1196,14 +1291,14 @@ class StudioAudioEngine {
   }
 
   public seekBy(deltaSeconds: number): { position: number; duration: number } {
-    const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
+    const deck = this.getDeck(this.activeDeckKey);
     const dur = Number.isFinite(deck.duration) ? deck.duration : 0;
     const cur = deck.currentTime || 0;
     return this.seek(cur + deltaSeconds);
   }
 
   public getPosition(): { position: number; duration: number } {
-    const deck = this.activeDeck === 'A' ? this.deckA : this.deckB;
+    const deck = this.getDeck(this.activeDeckKey);
     return {
       position: deck.currentTime || 0,
       duration: Number.isFinite(deck.duration) ? deck.duration : 0,
@@ -1213,7 +1308,7 @@ class StudioAudioEngine {
   public setVolume(vol: number) {
     const safeVol = Number.isFinite(vol) ? vol : 1;
     this.volume = Math.max(0, Math.min(1, safeVol));
-    if (this.ctx && this.ctx.state !== 'running') {
+    if (this.isDspDeckKey(this.activeDeckKey) && this.ctx && this.ctx.state !== 'running') {
       this.ctx.resume().catch(() => {});
     }
     this.applyVolumeToOutputs();
@@ -1230,33 +1325,42 @@ class StudioAudioEngine {
 
   public setDolbyEnabled(enabled: boolean) {
     this.dolbyEnabled = Boolean(enabled);
-    if (this.ctx && this.ctx.state !== 'running') {
-      this.ctx.resume().catch(() => {});
+    if (this.dolbyEnabled) {
+      this.ensureAudioGraph();
     }
-    this.applyDolbyGains(false);
+    if (this.isGraphConnected) {
+      this.applyDolbyGains(false);
+    }
+    this.scheduleModeHandoffCheck();
   }
 
   public setDolbyAtmosEnabled(enabled: boolean) {
     this.dolbyAtmosEnabled = Boolean(enabled);
-    if (this.ctx && this.ctx.state !== 'running') {
-      this.ctx.resume().catch(() => {});
+    if (this.dolbyAtmosEnabled) {
+      this.ensureAudioGraph();
     }
-    this.applySpatialGains(false);
-    this.applyAtmosGains(false);
+    if (this.isGraphConnected) {
+      this.applySpatialGains(false);
+      this.applyAtmosGains(false);
+    }
+    this.scheduleModeHandoffCheck();
   }
 
   public setSpatialAudioEnabled(enabled: boolean) {
     this.spatialAudioEnabled = Boolean(enabled);
-    if (this.ctx && this.ctx.state !== 'running') {
-      this.ctx.resume().catch(() => {});
+    if (this.spatialAudioEnabled) {
+      this.ensureAudioGraph();
     }
-    this.applySpatialGains(false);
+    if (this.isGraphConnected) {
+      this.applySpatialGains(false);
+    }
+    this.scheduleModeHandoffCheck();
   }
 
   public setGaplessEnabled(enabled: boolean) {
     this.gaplessEnabled = Boolean(enabled);
     if (!this.gaplessEnabled) {
-      this.preloadedDeck = null;
+      this.preloadedDeckKey = null;
       this.preloadedUrl = null;
     }
   }
@@ -1272,9 +1376,10 @@ class StudioAudioEngine {
   }
 
   public getProcessingStatus(): AudioProcessingStatus {
+    const usingDsp = this.isDspDeckKey(this.activeDeckKey);
     return {
-      graphConnected: this.isGraphConnected,
-      contextState: this.ctx ? this.ctx.state : 'uninitialized',
+      graphConnected: usingDsp && this.isGraphConnected,
+      contextState: usingDsp ? (this.ctx ? this.ctx.state : 'uninitialized') : 'bypass',
       dolbyActive: this.dolbyEnabled,
       dolbyAtmosActive: this.dolbyAtmosEnabled,
       spatialActive: this.spatialAudioEnabled,
@@ -1286,23 +1391,33 @@ class StudioAudioEngine {
 
   public setEqBands(bands: number[]) {
     this.eqBands = bands.slice(0, 10);
+    if (this.eqBands.some((b) => Math.abs(b) >= 0.05)) {
+      this.ensureAudioGraph();
+    }
     if (this.ctx && this.filters.length === 10) {
       const now = this.ctx.currentTime;
       this.filters.forEach((f, idx) => {
         f.gain.setTargetAtTime(this.eqBands[idx] || 0, now, 0.03);
       });
     }
+    this.scheduleModeHandoffCheck();
   }
 
   public setPreamp(db: number) {
     this.preampDb = Math.max(-12, Math.min(12, db));
+    if (Math.abs(this.preampDb) >= 0.05) {
+      this.ensureAudioGraph();
+    }
     if (this.preampNode && this.ctx) {
       this.preampNode.gain.setTargetAtTime(Math.pow(10, this.preampDb / 20), this.ctx.currentTime, 0.03);
     }
+    this.scheduleModeHandoffCheck();
   }
 
   public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
-    if (!this.analyser) return false;
+    if (!this.analyser || !this.isDspDeckKey(this.activeDeckKey) || this.ctx?.state !== 'running') {
+      return false;
+    }
     this.analyser.getByteFrequencyData(target);
     return true;
   }

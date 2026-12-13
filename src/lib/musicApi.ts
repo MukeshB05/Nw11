@@ -107,7 +107,7 @@ function mapSongObject(raw: any): Track | null {
   if (Array.isArray(raw.downloadUrl)) {
     for (const d of raw.downloadUrl) {
       if (d?.quality && d?.url) {
-        urls[d.quality as keyof Track['streamUrls']] = d.url;
+        urls[d.quality as keyof Track['streamUrls']] = String(d.url).replace(/^http:\/\//i, 'https://');
       }
     }
   }
