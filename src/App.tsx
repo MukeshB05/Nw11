@@ -20,10 +20,12 @@ import {
 import {
   AlbumSummary,
   AppNotification,
+  DownloadQuality,
   DownloadStat,
   LyricsData,
   RegionalLanguage,
   SectionId,
+  StreamingQuality,
   Track,
   UserPlaylist,
   UserSettings,
@@ -31,6 +33,7 @@ import {
 import {
   BRAND_ASSETS,
   DEFAULT_SETTINGS,
+  DOWNLOAD_QUALITY_OPTIONS,
   REGIONAL_LANGUAGES,
   STREAMING_QUALITY_OPTIONS,
   THEME_ACCENTS,
@@ -991,6 +994,12 @@ export default function App() {
   const handleDownloadTrack = useCallback(
     async (rawTrack: Track) => {
       if (downloadingIds.has(rawTrack.id)) return;
+      const dlQuality: DownloadQuality = settings.downloadQuality || 'mp3-320';
+      const dlOpt =
+        DOWNLOAD_QUALITY_OPTIONS.find((o) => o.id === dlQuality) ||
+        DOWNLOAD_QUALITY_OPTIONS.find((o) => o.id === 'mp3-320')!;
+      const fmtLabel = dlQuality === 'flac' ? 'FLAC' : dlQuality === 'alac' ? 'ALAC' : 'MP3';
+
       setDownloadingIds((prev) => new Set(prev).add(rawTrack.id));
       setDownloadStat({
         trackId: rawTrack.id,
@@ -1005,6 +1014,8 @@ export default function App() {
         progressPct: 0,
         elapsedSec: 0,
         hasCover: Boolean(rawTrack.artwork),
+        formatLabel: fmtLabel,
+        qualityLabel: dlOpt.label,
       });
       try {
         const track = await enrichTrackMetadataForDownload(rawTrack);
@@ -1014,13 +1025,14 @@ export default function App() {
             : prev
         );
         const alreadyOffline = offlineIds.has(track.id);
-        await saveTrackOffline(track, settings.streamingQuality, true, setDownloadStat);
+        const savedRecord = await saveTrackOffline(track, dlQuality, true, setDownloadStat);
         await refreshOfflineTracks();
         const brandedTitle = formatBrandedTrackTitle(track.title);
+        const savedFile = savedRecord.exportedFileName || `${brandedTitle}.${dlOpt.ext}`;
         showToast(
           alreadyOffline
-            ? `Saved "${brandedTitle}.mp3" with full metadata & cover art`
-            : `"${brandedTitle}.mp3" saved with full metadata & offline cache`
+            ? `Saved "${savedFile}" (${dlOpt.label})`
+            : `"${savedFile}" saved (${dlOpt.label}) & cached offline`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Download failed';
@@ -1040,6 +1052,8 @@ export default function App() {
                 progressPct: 0,
                 elapsedSec: 0,
                 hasCover: false,
+                formatLabel: fmtLabel,
+                qualityLabel: dlOpt.label,
                 errorMessage: msg,
               }
         );
@@ -1052,7 +1066,7 @@ export default function App() {
         });
       }
     },
-    [downloadingIds, offlineIds, settings.streamingQuality, refreshOfflineTracks, showToast]
+    [downloadingIds, offlineIds, settings.downloadQuality, refreshOfflineTracks, showToast]
   );
 
   const handleShareTrack = useCallback(
@@ -1290,6 +1304,8 @@ export default function App() {
           dolbyEnabled={settings.dolbyEnabled}
           dolbyAtmosEnabled={settings.dolbyAtmosEnabled}
           spatialAudioEnabled={settings.spatialAudioEnabled}
+          streamingQuality={settings.streamingQuality}
+          downloadQuality={settings.downloadQuality || 'mp3-320'}
           onToggleDolby={() => {
             audioEngine.unlock();
             const nextVal = !settings.dolbyEnabled;
@@ -1310,6 +1326,16 @@ export default function App() {
             audioEngine.setSpatialAudioEnabled(nextVal);
             handleUpdateSettings({ spatialAudioEnabled: nextVal });
             showToast(`Spatial Audio Surround ${nextVal ? 'ON' : 'OFF'}`);
+          }}
+          onChangeStreamingQuality={(quality: StreamingQuality) => {
+            handleUpdateSettings({ streamingQuality: quality });
+            const label = STREAMING_QUALITY_OPTIONS.find((q) => q.id === quality)?.label || quality;
+            showToast(`Streaming Quality: ${label}`);
+          }}
+          onChangeDownloadQuality={(quality: DownloadQuality) => {
+            handleUpdateSettings({ downloadQuality: quality });
+            const label = DOWNLOAD_QUALITY_OPTIONS.find((q) => q.id === quality)?.label || quality;
+            showToast(`Download Quality: ${label}`);
           }}
         />
 
@@ -2490,6 +2516,46 @@ export default function App() {
                       className="hidden"
                     />
                   </label>
+                </div>
+
+                {/* Download Quality Quick Selector (FLAC, ALAC, and Multiple MP3 Bitrates) */}
+                <div className="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-white">Download Quality &amp; Format</p>
+                      <p className="text-xs text-zinc-400">
+                        Choose separate Lossless FLAC / Apple ALAC or MP3 bitrate for all track downloads.
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono-tabular text-[var(--accent-hex)] shrink-0">
+                      Active: {DOWNLOAD_QUALITY_OPTIONS.find((d) => d.id === (settings.downloadQuality || 'mp3-320'))?.label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                    {DOWNLOAD_QUALITY_OPTIONS.map((opt) => {
+                      const active = (settings.downloadQuality || 'mp3-320') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            handleUpdateSettings({ downloadQuality: opt.id });
+                            showToast(`Download Quality: ${opt.label}`);
+                          }}
+                          className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors text-center ${
+                            active
+                              ? 'bg-[var(--accent-hex)] text-zinc-950 border-transparent'
+                              : 'bg-white/[0.04] text-zinc-300 border-white/[0.08] hover:bg-white/[0.09] hover:text-white'
+                          }`}
+                        >
+                          <span className="block truncate">{opt.shortLabel}</span>
+                          <span className={`block text-[10px] font-mono-tabular ${active ? 'text-zinc-900' : 'text-zinc-500'}`}>
+                            .{opt.ext}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {offlineRecords.length === 0 ? (

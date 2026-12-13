@@ -25,6 +25,15 @@ export type StreamingQuality =
   | '96kbps'
   | '48kbps';
 
+export type DownloadQuality =
+  | 'flac'
+  | 'alac'
+  | 'mp3-320'
+  | 'mp3-256'
+  | 'mp3-192'
+  | 'mp3-128'
+  | 'mp3-96';
+
 export type ThemeAccent = 'emerald' | 'amber' | 'crimson' | 'sapphire' | 'violet';
 export type GlassAppearance = 'obsidian' | 'frosted' | 'pure-black';
 
@@ -33,6 +42,16 @@ export interface StreamQualityOption {
   label: string;
   subtitle: string;
   bitrateLabel: string;
+}
+
+export interface DownloadQualityOption {
+  id: DownloadQuality;
+  category: 'lossless' | 'mp3';
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+  formatBadge: string;
+  ext: 'flac' | 'm4a' | 'mp3';
 }
 
 export interface Track {
@@ -79,6 +98,8 @@ export interface DownloadStat {
   progressPct: number;
   elapsedSec: number;
   hasCover: boolean;
+  formatLabel?: string;
+  qualityLabel?: string;
   fileName?: string;
   errorMessage?: string;
 }
@@ -140,6 +161,7 @@ export interface UserSettings {
   themeAccent: ThemeAccent;
   glassAppearance: GlassAppearance;
   streamingQuality: StreamingQuality;
+  downloadQuality: DownloadQuality;
   crossfadeSeconds: number;
   interfaceLanguage: string;
   musicLanguages: RegionalLanguage[];

@@ -42,6 +42,10 @@ service cloud.firestore {
       return val is string && val in ['lossless', '320kbps', '160kbps', '96kbps', '48kbps'];
     }
 
+    function isValidDownloadQuality(val) {
+      return val is string && val in ['flac', 'alac', 'mp3-320', 'mp3-256', 'mp3-192', 'mp3-128', 'mp3-96'];
+    }
+
     function isValidPlaylistSource(val) {
       return val is string && val in ['custom', 'spotify-import', 'saved'];
     }
@@ -63,7 +67,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'displayName', 'email', 'photoURL', 'themeAccent', 'glassAppearance',
-          'streamingQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
+          'streamingQuality', 'downloadQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
           'eqPreset', 'eqBands', 'notificationsEnabled', 'autoFullScreen', 'rgbCoverBackground',
           'dolbyEnabled', 'dolbyAtmosEnabled', 'spatialAudioEnabled', 'gaplessEnabled',
           'createdAt', 'updatedAt'
@@ -75,6 +79,7 @@ service cloud.firestore {
         && isValidThemeAccent(data.themeAccent)
         && isValidGlassAppearance(data.glassAppearance)
         && isValidStreamingQuality(data.streamingQuality)
+        && (!('downloadQuality' in data) || isValidDownloadQuality(data.downloadQuality))
         && data.crossfadeSeconds is number && data.crossfadeSeconds >= 0 && data.crossfadeSeconds <= 12
         && (!('interfaceLanguage' in data) || (data.interfaceLanguage is string && data.interfaceLanguage.size() <= 32))
         && (!('musicLanguages' in data) || isValidStringList(data.musicLanguages, 10))
@@ -142,7 +147,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'email', 'photoURL', 'themeAccent', 'glassAppearance',
-          'streamingQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
+          'streamingQuality', 'downloadQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
           'eqPreset', 'eqBands', 'notificationsEnabled', 'autoFullScreen', 'rgbCoverBackground',
           'dolbyEnabled', 'dolbyAtmosEnabled', 'spatialAudioEnabled', 'gaplessEnabled',
           'updatedAt'

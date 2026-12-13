@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { User } from 'firebase/auth';
-import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2 } from 'lucide-react';
+import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2, Download } from 'lucide-react';
 import {
   GlassAppearance,
   RegionalLanguage,
@@ -9,6 +9,7 @@ import {
 } from '../types/music';
 import {
   DEVELOPER_INFO,
+  DOWNLOAD_QUALITY_OPTIONS,
   INTERFACE_LANGUAGES,
   REGIONAL_LANGUAGES,
   STREAMING_QUALITY_OPTIONS,
@@ -380,6 +381,87 @@ export function SettingsView({
               </button>
             );
           })}
+        </div>
+      </section>
+
+      {/* 4b. Download Quality (Lossless FLAC & ALAC + Multiple MP3 Quality) */}
+      <section className="glass-panel rounded-2xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 text-white font-display font-semibold text-lg">
+            <Download size={19} className="text-[var(--accent-hex)]" />
+            <h2>Download Quality</h2>
+          </div>
+          <span className="text-xs font-mono-tabular text-[var(--accent-hex)]">
+            {DOWNLOAD_QUALITY_OPTIONS.find((d) => d.id === settings.downloadQuality)?.formatBadge || 'MP3 320k'}
+          </span>
+        </div>
+
+        {/* Lossless & Master (Separate FLAC & ALAC Downloads) */}
+        <div className="space-y-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Lossless &amp; Master (Separate FLAC &amp; ALAC Downloads)
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {DOWNLOAD_QUALITY_OPTIONS.filter((o) => o.category === 'lossless').map((q) => {
+              const active = settings.downloadQuality === q.id;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ downloadQuality: q.id })}
+                  className={`flex items-center justify-between gap-3 p-3.5 rounded-xl border text-left transition-colors ${
+                    active
+                      ? 'border-[var(--accent-hex)] bg-white/[0.08]'
+                      : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white">{q.label}</p>
+                    <p className="text-xs text-zinc-400 mt-0.5">{q.subtitle}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs font-mono-tabular text-zinc-300">{q.formatBadge}</span>
+                    {active && <Check size={16} className="text-[var(--accent-hex)]" />}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* MP3 Multiple Quality */}
+        <div className="space-y-2.5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            MP3 — Multiple Quality Options
+          </p>
+          <div className="space-y-2">
+            {DOWNLOAD_QUALITY_OPTIONS.filter((o) => o.category === 'mp3').map((q) => {
+              const active = settings.downloadQuality === q.id;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ downloadQuality: q.id })}
+                  className={`w-full flex items-center justify-between gap-4 p-3.5 rounded-xl border text-left transition-colors ${
+                    active
+                      ? 'border-[var(--accent-hex)] bg-white/[0.08]'
+                      : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-white">{q.label}</p>
+                    <p className="text-xs text-zinc-400 mt-0.5">{q.subtitle}</p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs font-mono-tabular text-zinc-400 hidden sm:inline">
+                      {q.formatBadge}
+                    </span>
+                    {active && <Check size={16} className="text-[var(--accent-hex)]" />}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

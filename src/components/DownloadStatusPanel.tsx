@@ -32,18 +32,29 @@ function formatSeconds(sec: number | null): string {
 export function DownloadStatusPanel({ stat, onDismiss }: DownloadStatusPanelProps) {
   if (!stat) return null;
 
-  const { track, phase, totalBytes, fileSizeBits, speedBps, downloadTimeSec, remainingTimeSec, progressPct } =
-    stat;
+  const {
+    track,
+    phase,
+    totalBytes,
+    fileSizeBits,
+    speedBps,
+    downloadTimeSec,
+    remainingTimeSec,
+    progressPct,
+    formatLabel,
+    qualityLabel,
+  } = stat;
 
+  const fmt = formatLabel || 'MP3';
   const phaseLabel =
     phase === 'fetching'
-      ? 'Downloading Audio'
+      ? `Downloading Audio (${qualityLabel || fmt})`
       : phase === 'encoding'
-      ? 'Encoding MP3'
+      ? `Encoding ${qualityLabel || fmt}`
       : phase === 'tagging'
-      ? 'Embedding Metadata & Cover'
+      ? `Embedding ${fmt} Metadata & Cover`
       : phase === 'complete'
-      ? 'MP3 Download Complete'
+      ? `${qualityLabel || fmt} Download Complete`
       : 'Download Failed';
 
   const mbSize = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(2) : '0.00';

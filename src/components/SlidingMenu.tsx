@@ -19,9 +19,15 @@ import {
   AudioWaveform,
   Speaker,
   Layers,
+  Download,
+  Check,
 } from 'lucide-react';
-import { RegionalLanguage, SectionId } from '../types/music';
-import { REGIONAL_LANGUAGES } from '../lib/constants';
+import { DownloadQuality, RegionalLanguage, SectionId, StreamingQuality } from '../types/music';
+import {
+  DOWNLOAD_QUALITY_OPTIONS,
+  REGIONAL_LANGUAGES,
+  STREAMING_QUALITY_OPTIONS,
+} from '../lib/constants';
 import { BrandLogo } from './BrandLogo';
 
 interface SlidingMenuProps {
@@ -42,9 +48,13 @@ interface SlidingMenuProps {
   dolbyEnabled: boolean;
   dolbyAtmosEnabled: boolean;
   spatialAudioEnabled: boolean;
+  streamingQuality: StreamingQuality;
+  downloadQuality: DownloadQuality;
   onToggleDolby: () => void;
   onToggleDolbyAtmos: () => void;
   onToggleSpatialAudio: () => void;
+  onChangeStreamingQuality: (quality: StreamingQuality) => void;
+  onChangeDownloadQuality: (quality: DownloadQuality) => void;
 }
 
 const PRIMARY_NAV: { id: SectionId; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
@@ -81,11 +91,24 @@ export function SlidingMenu({
   dolbyEnabled,
   dolbyAtmosEnabled,
   spatialAudioEnabled,
+  streamingQuality,
+  downloadQuality,
   onToggleDolby,
   onToggleDolbyAtmos,
   onToggleSpatialAudio,
+  onChangeStreamingQuality,
+  onChangeDownloadQuality,
 }: SlidingMenuProps) {
   const [playlistsExpanded, setPlaylistsExpanded] = useState(true);
+  const [streamingExpanded, setStreamingExpanded] = useState(false);
+  const [downloadExpanded, setDownloadExpanded] = useState(true);
+
+  const activeStreamOpt =
+    STREAMING_QUALITY_OPTIONS.find((q) => q.id === streamingQuality) || STREAMING_QUALITY_OPTIONS[1];
+  const activeDownloadOpt =
+    DOWNLOAD_QUALITY_OPTIONS.find((q) => q.id === downloadQuality) || DOWNLOAD_QUALITY_OPTIONS[2];
+  const losslessDownloadOpts = DOWNLOAD_QUALITY_OPTIONS.filter((o) => o.category === 'lossless');
+  const mp3DownloadOpts = DOWNLOAD_QUALITY_OPTIONS.filter((o) => o.category === 'mp3');
 
   const handleNav = (id: SectionId) => {
     if (id === 'playlists') {
@@ -386,6 +409,147 @@ export function SlidingMenu({
                 {spatialAudioEnabled ? 'ON' : 'OFF'}
               </span>
             </button>
+          </div>
+
+          {/* Streaming Quality & Download Quality Controls */}
+          <div className="pt-3 border-t border-white/[0.07] space-y-2">
+            <p className="px-3 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              Quality &amp; Downloads
+            </p>
+
+            {/* Streaming Quality */}
+            <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setStreamingExpanded((v) => !v)}
+                aria-expanded={streamingExpanded}
+                className="w-full min-h-[40px] flex items-center justify-between px-3 py-2 text-left hover:bg-white/[0.04] transition-colors"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Speaker size={15} className="text-[var(--accent-hex)] shrink-0" />
+                  <span className="text-xs font-medium text-zinc-200 truncate">
+                    Streaming Quality
+                  </span>
+                </span>
+                <span className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-mono-tabular text-[var(--accent-hex)]">
+                    {activeStreamOpt.bitrateLabel}
+                  </span>
+                  {streamingExpanded ? (
+                    <ChevronDown size={14} className="text-zinc-400" />
+                  ) : (
+                    <ChevronRight size={14} className="text-zinc-400" />
+                  )}
+                </span>
+              </button>
+
+              {streamingExpanded && (
+                <div className="px-2 pb-2 pt-1 space-y-1 border-t border-white/[0.06]">
+                  {STREAMING_QUALITY_OPTIONS.map((q) => {
+                    const active = streamingQuality === q.id;
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => onChangeStreamingQuality(q.id)}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors ${
+                          active
+                            ? 'bg-[rgba(var(--accent-rgb),0.16)] text-white font-semibold'
+                            : 'text-zinc-400 hover:text-white hover:bg-white/[0.05]'
+                        }`}
+                      >
+                        <span className="truncate">{q.label}</span>
+                        <span className="flex items-center gap-1 text-[10px] font-mono-tabular shrink-0">
+                          <span>{q.bitrateLabel}</span>
+                          {active && <Check size={12} className="text-[var(--accent-hex)]" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Download Quality (Lossless FLAC / ALAC + MP3 Multiple Quality) */}
+            <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setDownloadExpanded((v) => !v)}
+                aria-expanded={downloadExpanded}
+                className="w-full min-h-[40px] flex items-center justify-between px-3 py-2 text-left hover:bg-white/[0.04] transition-colors"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Download size={15} className="text-[var(--accent-hex)] shrink-0" />
+                  <span className="text-xs font-medium text-zinc-200 truncate">
+                    Download Quality
+                  </span>
+                </span>
+                <span className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-mono-tabular text-[var(--accent-hex)]">
+                    {activeDownloadOpt.formatBadge}
+                  </span>
+                  {downloadExpanded ? (
+                    <ChevronDown size={14} className="text-zinc-400" />
+                  ) : (
+                    <ChevronRight size={14} className="text-zinc-400" />
+                  )}
+                </span>
+              </button>
+
+              {downloadExpanded && (
+                <div className="px-2.5 pb-2.5 pt-1.5 space-y-2.5 border-t border-white/[0.06]">
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                      Lossless &amp; Master
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {losslessDownloadOpts.map((opt) => {
+                        const active = downloadQuality === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onChangeDownloadQuality(opt.id)}
+                            className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold transition-colors border text-center ${
+                              active
+                                ? 'bg-[var(--accent-hex)] text-zinc-950 border-transparent'
+                                : 'bg-white/[0.04] text-zinc-300 border-white/[0.08] hover:bg-white/[0.09] hover:text-white'
+                            }`}
+                          >
+                            {opt.shortLabel} (.{opt.ext})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                      MP3 — Multiple Quality
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {mp3DownloadOpts.map((opt) => {
+                        const active = downloadQuality === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onChangeDownloadQuality(opt.id)}
+                            className={`px-1.5 py-1.5 rounded-lg text-[11px] font-mono-tabular font-semibold transition-colors border text-center ${
+                              active
+                                ? 'bg-[var(--accent-hex)] text-zinc-950 border-transparent'
+                                : 'bg-white/[0.04] text-zinc-300 border-white/[0.08] hover:bg-white/[0.09] hover:text-white'
+                            }`}
+                          >
+                            {opt.shortLabel.replace(' kbps', 'k')}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </nav>
 

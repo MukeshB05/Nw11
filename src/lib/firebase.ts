@@ -32,8 +32,24 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Track, UserPlaylist, UserSettings } from '../types/music';
+import { DownloadQuality, Track, UserPlaylist, UserSettings } from '../types/music';
 import { DEFAULT_SETTINGS } from './constants';
+
+const VALID_DOWNLOAD_QUALITIES: ReadonlyArray<DownloadQuality> = [
+  'flac',
+  'alac',
+  'mp3-320',
+  'mp3-256',
+  'mp3-192',
+  'mp3-128',
+  'mp3-96',
+];
+
+function normalizeDownloadQuality(val: unknown, fallback: DownloadQuality): DownloadQuality {
+  return typeof val === 'string' && VALID_DOWNLOAD_QUALITIES.includes(val as DownloadQuality)
+    ? (val as DownloadQuality)
+    : fallback;
+}
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -289,6 +305,10 @@ function mapCloudDocToSettings(data: Record<string, unknown>, fallback: UserSett
     themeAccent: (data.themeAccent as UserSettings['themeAccent']) || fallback.themeAccent,
     glassAppearance: (data.glassAppearance as UserSettings['glassAppearance']) || fallback.glassAppearance,
     streamingQuality: (data.streamingQuality as UserSettings['streamingQuality']) || fallback.streamingQuality,
+    downloadQuality: normalizeDownloadQuality(
+      data.downloadQuality,
+      fallback.downloadQuality || DEFAULT_SETTINGS.downloadQuality
+    ),
     crossfadeSeconds: Number.isFinite(cf) ? Math.max(0, Math.min(12, cf)) : fallback.crossfadeSeconds,
     interfaceLanguage:
       typeof data.interfaceLanguage === 'string' && data.interfaceLanguage
@@ -344,6 +364,10 @@ export async function ensureUserProfile(user: User, localSettings: UserSettings)
         themeAccent: localSettings.themeAccent,
         glassAppearance: localSettings.glassAppearance,
         streamingQuality: localSettings.streamingQuality,
+        downloadQuality: normalizeDownloadQuality(
+          localSettings.downloadQuality,
+          DEFAULT_SETTINGS.downloadQuality
+        ),
         crossfadeSeconds: safeCrossfade,
         interfaceLanguage: clampStr(localSettings.interfaceLanguage, 32, 'en'),
         musicLanguages: localSettings.musicLanguages.slice(0, 10),
@@ -397,6 +421,10 @@ export async function saveCloudSettings(uid: string, settings: UserSettings): Pr
       themeAccent: settings.themeAccent,
       glassAppearance: settings.glassAppearance,
       streamingQuality: settings.streamingQuality,
+      downloadQuality: normalizeDownloadQuality(
+        settings.downloadQuality,
+        DEFAULT_SETTINGS.downloadQuality
+      ),
       crossfadeSeconds: safeCrossfade,
       interfaceLanguage: clampStr(settings.interfaceLanguage, 32, 'en'),
       musicLanguages: settings.musicLanguages.slice(0, 10),

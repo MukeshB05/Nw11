@@ -1,10 +1,17 @@
 import { Mp3Encoder } from '@breezystack/lamejs';
 import { ID3Writer } from 'browser-id3-writer';
-import { StreamingQuality, Track } from '../types/music';
+import { DownloadQuality, StreamingQuality, Track } from '../types/music';
 import { BRAND_ASSETS } from './constants';
 import { fetchDynamicArtwork, formatArtistList } from './musicApi';
 
 const ID3_COVER_FRONT = 0x03;
+
+export interface CoverImageAsset {
+  buffer: ArrayBuffer;
+  mime: 'image/jpeg' | 'image/png';
+  width: number;
+  height: number;
+}
 
 export function formatBrandedTrackTitle(title: string | undefined | null): string {
   const base = (title || 'Untitled').trim() || 'Untitled';
@@ -26,7 +33,7 @@ function floatToInt16Chunk(
   return out;
 }
 
-async function fetchCoverImageBuffer(track: Track): Promise<ArrayBuffer | null> {
+export async function fetchCoverImageAsset(track: Track): Promise<CoverImageAsset | null> {
   const candidates: string[] = [];
   if (track.artwork) candidates.push(track.artwork);
   if (track.artworkSmall && track.artworkSmall !== track.artwork) {
@@ -46,9 +53,24 @@ async function fetchCoverImageBuffer(track: Track): Promise<ArrayBuffer | null> 
       const blob = await res.blob();
       const mime = blob.type.toLowerCase();
 
-      // Standard ID3v2.3 APIC expects JPEG or PNG; transcode WebP/AVIF via canvas to JPEG
       if (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png') {
-        return await blob.arrayBuffer();
+        const buffer = await blob.arrayBuffer();
+        let width = 500;
+        let height = 500;
+        try {
+          const bmp = await createImageBitmap(blob);
+          width = bmp.width || 500;
+          height = bmp.height || 500;
+          bmp.close();
+        } catch {
+          // keep default dimensions
+        }
+        return {
+          buffer,
+          mime: mime === 'image/png' ? 'image/png' : 'image/jpeg',
+          width,
+          height,
+        };
       }
 
       const bmp = await createImageBitmap(blob);
@@ -64,7 +86,12 @@ async function fetchCoverImageBuffer(track: Track): Promise<ArrayBuffer | null> 
           canvas.toBlob(resolve, 'image/jpeg', 0.92)
         );
         if (jpegBlob) {
-          return await jpegBlob.arrayBuffer();
+          return {
+            buffer: await jpegBlob.arrayBuffer(),
+            mime: 'image/jpeg',
+            width: size,
+            height: size,
+          };
         }
       } else {
         bmp.close();
@@ -76,15 +103,21 @@ async function fetchCoverImageBuffer(track: Track): Promise<ArrayBuffer | null> 
   return null;
 }
 
-function getTargetKbps(quality: StreamingQuality): number {
+export function getMp3KbpsFromQuality(quality: DownloadQuality | StreamingQuality): number {
   switch (quality) {
+    case 'mp3-320':
     case 'lossless':
     case '320kbps':
       return 320;
+    case 'mp3-256':
+      return 256;
+    case 'mp3-192':
     case '160kbps':
       return 192;
+    case 'mp3-128':
     case '96kbps':
       return 128;
+    case 'mp3-96':
     case '48kbps':
       return 96;
     default:
@@ -95,11 +128,11 @@ function getTargetKbps(quality: StreamingQuality): number {
 export async function buildMp3WithCoverArt(
   audioBlob: Blob,
   track: Track,
-  quality: StreamingQuality,
+  quality: DownloadQuality | StreamingQuality,
   onEncodeProgress?: (pct: number) => void,
   onTaggingStart?: () => void
 ): Promise<{ blob: Blob; ext: 'mp3' | 'm4a'; hasCover: boolean }> {
-  const coverPromise = fetchCoverImageBuffer(track);
+  const coverPromise = fetchCoverImageAsset(track);
 
   let AudioCtx: typeof AudioContext | undefined;
   try {
@@ -125,7 +158,7 @@ export async function buildMp3WithCoverArt(
 
     const channels = Math.min(2, audioBuffer.numberOfChannels || 1);
     const sampleRate = audioBuffer.sampleRate || 44100;
-    const kbps = getTargetKbps(quality);
+    const kbps = getMp3KbpsFromQuality(quality);
     const encoder = new Mp3Encoder(channels, sampleRate, kbps);
 
     const leftChannel = audioBuffer.getChannelData(0);
@@ -151,7 +184,6 @@ export async function buildMp3WithCoverArt(
         onEncodeProgress(Math.min(99, Math.round((end / totalSamples) * 100)));
       }
 
-      // Yield briefly to keep UI animations & audio playback smooth
       await new Promise((r) => setTimeout(r, 0));
     }
 
@@ -172,23 +204,15 @@ export async function buildMp3WithCoverArt(
     }
 
     const writer = new ID3Writer(mp3Buffer.buffer);
-
-    // 1. Track Title with Website Name ("Track Name - Dreamly5")
     writer.setFrame('TIT2', formatBrandedTrackTitle(track.title));
 
-    // 2. Artist Full Name (e.g. "Mukesh, Kumar" — single element preserves ", " instead of "/")
     const fullArtist = formatArtistList([track.artist]) || track.artist || 'Unknown Artist';
     writer.setFrame('TPE1', [fullArtist]);
 
-    // 3. Album Artist
-    const fullAlbumArtist =
-      formatArtistList([track.albumArtist || '']) || fullArtist;
+    const fullAlbumArtist = formatArtistList([track.albumArtist || '']) || fullArtist;
     writer.setFrame('TPE2', fullAlbumArtist);
-
-    // 4. Album Name
     writer.setFrame('TALB', track.album || track.title || 'Single');
 
-    // 5. Release Year
     const yearMatch = (track.year || track.releaseDate || '').match(/(19|20)\d{2}/);
     if (yearMatch) {
       const yr = parseInt(yearMatch[0], 10);
@@ -197,23 +221,19 @@ export async function buildMp3WithCoverArt(
       }
     }
 
-    // 6. Copyright
     if (track.copyright?.trim()) {
       writer.setFrame('TCOP', track.copyright.trim());
     }
-
-    // 7. Label (Publisher)
     if (track.label?.trim()) {
       writer.setFrame('TPUB', track.label.trim());
     }
 
-    // 8. Cover Image (APIC front cover)
-    const coverBuffer = await coverPromise;
+    const coverAsset = await coverPromise;
     let hasCover = false;
-    if (coverBuffer && coverBuffer.byteLength > 0) {
+    if (coverAsset && coverAsset.buffer.byteLength > 0) {
       writer.setFrame('APIC', {
         type: ID3_COVER_FRONT,
-        data: coverBuffer,
+        data: coverAsset.buffer,
         description: 'Cover',
       });
       hasCover = true;
