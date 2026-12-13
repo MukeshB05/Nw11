@@ -19,10 +19,14 @@ function inferImageMime(url: string): string {
   return 'image/jpeg';
 }
 
+function toHttpsUrl(url: string): string {
+  return url.replace(/^http:\/\//i, 'https://');
+}
+
 function buildArtworkList(track: Track): MediaImage[] {
   const art: MediaImage[] = [];
-  const primary = track.artwork?.trim();
-  const small = track.artworkSmall?.trim();
+  const primary = track.artwork ? toHttpsUrl(track.artwork.trim()) : '';
+  const small = track.artworkSmall ? toHttpsUrl(track.artworkSmall.trim()) : '';
 
   if (small && !small.startsWith('blob:')) {
     const type = inferImageMime(small);

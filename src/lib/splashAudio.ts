@@ -1,22 +1,17 @@
 import { INTRO_SOUNDTRACK_URL } from './constants';
 
-// SplashScreen intro soundtrack engine powered by https://dreamly7.pages.dev/intro/audio.m4a
-// Connects HTMLAudioElement -> Web Audio GainNode + AnalyserNode for smooth fades & live visualizer bars,
-// with automatic studio synth fallback if offline or if the remote stream cannot be loaded.
+// SplashScreen intro soundtrack engine playing strictly https://dreamly7.pages.dev/intro/audio.m4a
+// Connects HTMLAudioElement -> Web Audio GainNode + AnalyserNode for smooth fades & live visualizer bars.
 
 class SplashAudioEngine {
   private audioEl: HTMLAudioElement | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private padFilter: BiquadFilterNode | null = null;
   private analyser: AnalyserNode | null = null;
-  private loopTimer: number | null = null;
-  private activeNodes: AudioNode[] = [];
   private muted = false;
   private running = false;
   private stopped = false;
-  private usingFallbackSynth = false;
   private onEndedCallback: (() => void) | null = null;
 
   public setOnEnded(cb: (() => void) | null) {
@@ -31,7 +26,7 @@ class SplashAudioEngine {
     if (!AudioCtx) return null;
 
     if (!this.ctx || this.ctx.state === 'closed') {
-      this.ctx = new AudioCtx();
+      this.ctx = new AudioCtx({ latencyHint: 'playback' });
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.0001;
 
@@ -57,6 +52,8 @@ class SplashAudioEngine {
       el.preload = 'auto';
       el.src = INTRO_SOUNDTRACK_URL;
       el.volume = 1;
+      el.setAttribute('playsinline', 'true');
+      el.setAttribute('webkit-playsinline', 'true');
 
       el.addEventListener('ended', () => {
         if (!this.stopped) {
@@ -66,8 +63,8 @@ class SplashAudioEngine {
       });
 
       el.addEventListener('error', () => {
-        if (!this.stopped && !this.usingFallbackSynth && !this.muted) {
-          this.startFallbackSynth();
+        if (!this.stopped) {
+          this.running = false;
         }
       });
 
@@ -75,74 +72,13 @@ class SplashAudioEngine {
         this.mediaSource = ctx.createMediaElementSource(el);
         this.mediaSource.connect(this.masterGain);
       } catch {
-        // Ignore if element cannot attach to Web Audio graph
+        // Element continues direct playback if Web Audio media attachment is restricted
       }
 
       this.audioEl = el;
     }
 
     return this.audioEl;
-  }
-
-  private scheduleSynthPhrase() {
-    if (this.stopped || !this.ctx || !this.padFilter || this.ctx.state !== 'running') return;
-
-    const now = this.ctx.currentTime + 0.04;
-    const chords: number[][] = [
-      [146.83, 220.0, 277.18, 329.63, 369.99],
-      [123.47, 185.0, 246.94, 293.66, 329.63],
-      [98.0, 196.0, 246.94, 293.66, 369.99],
-      [110.0, 220.0, 277.18, 329.63, 369.99],
-    ];
-    const chordDuration = 2.4;
-
-    chords.forEach((notes, chordIdx) => {
-      const chordStart = now + chordIdx * chordDuration;
-      notes.forEach((freq, voiceIdx) => {
-        if (!this.ctx || !this.padFilter) return;
-        const osc = this.ctx.createOscillator();
-        const voiceGain = this.ctx.createGain();
-        osc.type = voiceIdx % 2 === 0 ? 'triangle' : 'sine';
-        osc.frequency.setValueAtTime(freq, chordStart);
-        osc.detune.setValueAtTime((voiceIdx - 2) * 3.5, chordStart);
-
-        const targetLevel = voiceIdx === 0 ? 0.14 : 0.075;
-        voiceGain.gain.setValueAtTime(0.0001, chordStart);
-        voiceGain.gain.linearRampToValueAtTime(targetLevel, chordStart + 0.45);
-        voiceGain.gain.setValueAtTime(targetLevel, chordStart + chordDuration - 0.55);
-        voiceGain.gain.exponentialRampToValueAtTime(0.0001, chordStart + chordDuration + 0.25);
-
-        osc.connect(voiceGain);
-        voiceGain.connect(this.padFilter);
-        osc.start(chordStart);
-        osc.stop(chordStart + chordDuration + 0.3);
-        this.activeNodes.push(osc);
-      });
-    });
-
-    if (this.activeNodes.length > 48) {
-      this.activeNodes = this.activeNodes.slice(-24);
-    }
-  }
-
-  private startFallbackSynth() {
-    if (this.stopped || this.usingFallbackSynth) return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain || ctx.state !== 'running') return;
-
-    this.usingFallbackSynth = true;
-    this.padFilter = ctx.createBiquadFilter();
-    this.padFilter.type = 'lowpass';
-    this.padFilter.frequency.value = 1850;
-    this.padFilter.connect(this.masterGain);
-
-    this.running = true;
-    this.scheduleSynthPhrase();
-    this.loopTimer = window.setInterval(() => {
-      if (!this.stopped && this.ctx?.state === 'running') {
-        this.scheduleSynthPhrase();
-      }
-    }, 9500);
   }
 
   private fadeGainTo(target: number, durationSec: number) {
@@ -156,7 +92,6 @@ class SplashAudioEngine {
   public async start(initiallyMuted = false): Promise<'playing' | 'blocked' | 'muted'> {
     this.stopped = false;
     this.muted = initiallyMuted;
-    this.usingFallbackSynth = false;
 
     const ctx = this.ensureContext();
     const audio = this.ensureAudioElement();
@@ -188,17 +123,15 @@ class SplashAudioEngine {
       audio.currentTime = 0;
       await audio.play();
       this.running = true;
-      this.fadeGainTo(0.85, 0.6);
+      this.fadeGainTo(0.88, 0.55);
       return 'playing';
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError') {
         return 'blocked';
       }
-      // Network/decode issue on remote URL -> graceful synth fallback
-      this.startFallbackSynth();
-      this.fadeGainTo(0.24, 0.7);
-      return 'playing';
+      this.running = false;
+      return 'muted';
     }
   }
 
@@ -212,32 +145,17 @@ class SplashAudioEngine {
 
     const resumePromise = ctx.state === 'suspended' ? ctx.resume().catch(() => {}) : Promise.resolve();
 
-    if (this.usingFallbackSynth) {
-      await resumePromise;
-      if (ctx.state !== 'running') return false;
-      this.running = true;
-      this.fadeGainTo(0.24, 0.45);
-      return true;
-    }
-
     try {
       audio.muted = false;
       const playPromise = audio.paused ? audio.play() : Promise.resolve();
       await Promise.all([resumePromise, playPromise]);
       if (ctx.state !== 'running') return false;
       this.running = true;
-      this.fadeGainTo(0.85, 0.45);
+      this.fadeGainTo(0.88, 0.45);
       return true;
-    } catch (err) {
-      const name = err instanceof Error ? err.name : '';
-      if (name === 'NotAllowedError') {
-        return false;
-      }
-      await resumePromise;
-      if (ctx.state !== 'running') return false;
-      this.startFallbackSynth();
-      this.fadeGainTo(0.24, 0.45);
-      return true;
+    } catch {
+      this.running = false;
+      return false;
     }
   }
 
@@ -270,11 +188,6 @@ class SplashAudioEngine {
     this.running = false;
     this.onEndedCallback = null;
 
-    if (this.loopTimer !== null) {
-      window.clearInterval(this.loopTimer);
-      this.loopTimer = null;
-    }
-
     const fadeMs = fadeOut ? 360 : 40;
     if (this.ctx && this.masterGain) {
       try {
@@ -285,17 +198,13 @@ class SplashAudioEngine {
     }
 
     const audio = this.audioEl;
-    const nodes = [...this.activeNodes];
     const ctx = this.ctx;
 
-    this.activeNodes = [];
     this.audioEl = null;
     this.mediaSource = null;
     this.ctx = null;
     this.masterGain = null;
-    this.padFilter = null;
     this.analyser = null;
-    this.usingFallbackSynth = false;
 
     window.setTimeout(() => {
       if (audio) {
@@ -304,16 +213,6 @@ class SplashAudioEngine {
           audio.src = '';
         } catch {
           // ignore
-        }
-      }
-      for (const n of nodes) {
-        try {
-          if ('stop' in n && typeof (n as OscillatorNode).stop === 'function') {
-            (n as OscillatorNode).stop();
-          }
-          n.disconnect();
-        } catch {
-          // already stopped
         }
       }
       if (ctx && ctx.state !== 'closed') {

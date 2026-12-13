@@ -912,7 +912,9 @@ export default function App() {
     });
 
     const handleVisibilityChange = () => {
+      audioEngine.handleAppVisibilityChange();
       if (document.visibilityState === 'visible' && currentTrackRef.current) {
+        syncMediaSessionMetadata(currentTrackRef.current);
         const pos = audioEngine.getPosition();
         if (pos.duration > 0) {
           syncMediaSessionPosition(pos.position, pos.duration, true);
