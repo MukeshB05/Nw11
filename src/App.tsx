@@ -2458,7 +2458,10 @@ export default function App() {
             {/* SPOTIFY IMPORT */}
             {activeSection === 'spotify-import' && (
               <SpotifyImportView
+                likedIds={likedIds}
                 onSavePlaylist={handleSaveImportedPlaylist}
+                onToggleLike={handleToggleLike}
+                onAddToPlaylist={(tr) => setPickerTrack(tr)}
                 onPlayQueue={(tracks, idx = 0) => playTrack(tracks[idx], tracks)}
               />
             )}
