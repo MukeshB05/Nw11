@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { User } from 'firebase/auth';
-import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2, Download, Film } from 'lucide-react';
+import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2, Download, Film, MonitorPlay } from 'lucide-react';
 import {
   GlassAppearance,
   RegionalLanguage,
@@ -8,6 +8,7 @@ import {
   UserSettings,
 } from '../types/music';
 import {
+  DEFAULT_VIDEO_QUALITY_OPTIONS,
   DEVELOPER_INFO,
   DOWNLOAD_QUALITY_OPTIONS,
   INTERFACE_LANGUAGES,
@@ -505,6 +506,48 @@ export function SettingsView({
             >
               OFF
             </button>
+          </div>
+        </div>
+
+        {/* Default Video Quality */}
+        <div className="space-y-3 pb-5 border-b border-white/[0.07]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
+                <MonitorPlay size={17} className="text-[var(--accent-hex)]" />
+                <h2>Default Video Quality</h2>
+              </div>
+              <p className="text-xs text-zinc-400">
+                Choose the default playback resolution for Music Video Mode. Available qualities depend on each video source.
+              </p>
+            </div>
+            <span className="text-xs font-mono-tabular text-[var(--accent-hex)] shrink-0">
+              {DEFAULT_VIDEO_QUALITY_OPTIONS.find((v) => v.id === (settings.defaultVideoQuality || 'auto'))?.shortLabel || 'Auto'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {DEFAULT_VIDEO_QUALITY_OPTIONS.map((q) => {
+              const active = (settings.defaultVideoQuality || 'auto') === q.id;
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ defaultVideoQuality: q.id })}
+                  className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left transition-colors min-h-[48px] ${
+                    active
+                      ? 'border-[var(--accent-hex)] bg-white/[0.08]'
+                      : 'border-white/[0.07] bg-white/[0.02] hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-semibold text-white truncate">{q.label}</p>
+                    <p className="text-[11px] text-zinc-400 truncate mt-0.5">{q.subtitle}</p>
+                  </div>
+                  {active && <Check size={15} className="text-[var(--accent-hex)] shrink-0" />}
+                </button>
+              );
+            })}
           </div>
         </div>
 

@@ -32,7 +32,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { DownloadQuality, Track, UserPlaylist, UserSettings } from '../types/music';
+import { DownloadQuality, Track, UserPlaylist, UserSettings, VideoQuality } from '../types/music';
 import { DEFAULT_SETTINGS } from './constants';
 
 const VALID_DOWNLOAD_QUALITIES: ReadonlyArray<DownloadQuality> = [
@@ -45,9 +45,25 @@ const VALID_DOWNLOAD_QUALITIES: ReadonlyArray<DownloadQuality> = [
   'mp3-96',
 ];
 
+const VALID_VIDEO_QUALITIES: ReadonlyArray<VideoQuality> = [
+  'auto',
+  '2160p',
+  '1440p',
+  '1080p',
+  '720p',
+  '480p',
+  '360p',
+];
+
 function normalizeDownloadQuality(val: unknown, fallback: DownloadQuality): DownloadQuality {
   return typeof val === 'string' && VALID_DOWNLOAD_QUALITIES.includes(val as DownloadQuality)
     ? (val as DownloadQuality)
+    : fallback;
+}
+
+function normalizeVideoQuality(val: unknown, fallback: VideoQuality): VideoQuality {
+  return typeof val === 'string' && VALID_VIDEO_QUALITIES.includes(val as VideoQuality)
+    ? (val as VideoQuality)
     : fallback;
 }
 
@@ -348,6 +364,10 @@ function mapCloudDocToSettings(data: Record<string, unknown>, fallback: UserSett
       typeof data.musicVideoModeEnabled === 'boolean'
         ? data.musicVideoModeEnabled
         : (fallback.musicVideoModeEnabled ?? true),
+    defaultVideoQuality: normalizeVideoQuality(
+      data.defaultVideoQuality,
+      fallback.defaultVideoQuality || DEFAULT_SETTINGS.defaultVideoQuality || 'auto'
+    ),
   };
 }
 
@@ -385,6 +405,10 @@ export async function ensureUserProfile(user: User, localSettings: UserSettings)
         spatialAudioEnabled: Boolean(localSettings.spatialAudioEnabled),
         gaplessEnabled: Boolean(localSettings.gaplessEnabled),
         musicVideoModeEnabled: localSettings.musicVideoModeEnabled ?? true,
+        defaultVideoQuality: normalizeVideoQuality(
+          localSettings.defaultVideoQuality,
+          DEFAULT_SETTINGS.defaultVideoQuality || 'auto'
+        ),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -443,6 +467,10 @@ export async function saveCloudSettings(uid: string, settings: UserSettings): Pr
       spatialAudioEnabled: Boolean(settings.spatialAudioEnabled),
       gaplessEnabled: Boolean(settings.gaplessEnabled),
       musicVideoModeEnabled: settings.musicVideoModeEnabled ?? true,
+      defaultVideoQuality: normalizeVideoQuality(
+        settings.defaultVideoQuality,
+        DEFAULT_SETTINGS.defaultVideoQuality || 'auto'
+      ),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

@@ -46,6 +46,10 @@ service cloud.firestore {
       return val is string && val in ['flac', 'alac', 'mp3-320', 'mp3-256', 'mp3-192', 'mp3-128', 'mp3-96'];
     }
 
+    function isValidVideoQuality(val) {
+      return val is string && val in ['auto', '2160p', '1440p', '1080p', '720p', '480p', '360p'];
+    }
+
     function isValidPlaylistSource(val) {
       return val is string && val in ['custom', 'spotify-import', 'saved'];
     }
@@ -70,7 +74,7 @@ service cloud.firestore {
           'streamingQuality', 'downloadQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
           'eqPreset', 'eqBands', 'notificationsEnabled', 'autoFullScreen', 'rgbCoverBackground',
           'dolbyEnabled', 'dolbyAtmosEnabled', 'spatialAudioEnabled', 'gaplessEnabled',
-          'musicVideoModeEnabled', 'createdAt', 'updatedAt'
+          'musicVideoModeEnabled', 'defaultVideoQuality', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -93,6 +97,7 @@ service cloud.firestore {
         && (!('spatialAudioEnabled' in data) || data.spatialAudioEnabled is bool)
         && (!('gaplessEnabled' in data) || data.gaplessEnabled is bool)
         && (!('musicVideoModeEnabled' in data) || data.musicVideoModeEnabled is bool)
+        && (!('defaultVideoQuality' in data) || isValidVideoQuality(data.defaultVideoQuality))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -151,7 +156,7 @@ service cloud.firestore {
           'streamingQuality', 'downloadQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
           'eqPreset', 'eqBands', 'notificationsEnabled', 'autoFullScreen', 'rgbCoverBackground',
           'dolbyEnabled', 'dolbyAtmosEnabled', 'spatialAudioEnabled', 'gaplessEnabled',
-          'musicVideoModeEnabled', 'updatedAt'
+          'musicVideoModeEnabled', 'defaultVideoQuality', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 

@@ -5,6 +5,7 @@ import {
   StreamQualityOption,
   ThemeAccent,
   UserSettings,
+  VideoQualityOption,
 } from '../types/music';
 
 export const MUSIC_API_BASE_URL = 'https://dreamly5api-three.vercel.app/api';
@@ -147,6 +148,51 @@ export const DOWNLOAD_QUALITY_OPTIONS: DownloadQualityOption[] = [
   },
 ];
 
+export const DEFAULT_VIDEO_QUALITY_OPTIONS: VideoQualityOption[] = [
+  {
+    id: 'auto',
+    label: 'Auto (Recommended)',
+    shortLabel: 'Auto',
+    subtitle: 'Adapts automatically to your connection and video source',
+  },
+  {
+    id: '2160p',
+    label: '2160p (4K Ultra HD)',
+    shortLabel: '2160p',
+    subtitle: 'Highest available master video resolution',
+  },
+  {
+    id: '1440p',
+    label: '1440p (2K QHD)',
+    shortLabel: '1440p',
+    subtitle: 'Ultra-sharp widescreen clarity',
+  },
+  {
+    id: '1080p',
+    label: '1080p (Full HD)',
+    shortLabel: '1080p',
+    subtitle: 'Crisp full high-definition music video playback',
+  },
+  {
+    id: '720p',
+    label: '720p (HD)',
+    shortLabel: '720p',
+    subtitle: 'Smooth HD playback with balanced bandwidth',
+  },
+  {
+    id: '480p',
+    label: '480p (SD)',
+    shortLabel: '480p',
+    subtitle: 'Standard definition for mobile connections',
+  },
+  {
+    id: '360p',
+    label: '360p (Data Saver)',
+    shortLabel: '360p',
+    subtitle: 'Fast start with minimal mobile data usage',
+  },
+];
+
 export const THEME_ACCENTS: Record<
   ThemeAccent,
   { name: string; hex: string; rgb: string; ring: string; text: string; bgSoft: string }
@@ -224,4 +270,5 @@ export const DEFAULT_SETTINGS: UserSettings = {
   gaplessEnabled: true,
   splashMusicEnabled: true,
   musicVideoModeEnabled: true,
+  defaultVideoQuality: 'auto',
 };

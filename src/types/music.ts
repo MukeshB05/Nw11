@@ -56,6 +56,22 @@ export interface DownloadQualityOption {
 
 export type PlayerMediaMode = 'audio' | 'video';
 
+export type VideoQuality =
+  | 'auto'
+  | '2160p'
+  | '1440p'
+  | '1080p'
+  | '720p'
+  | '480p'
+  | '360p';
+
+export interface VideoQualityOption {
+  id: VideoQuality;
+  label: string;
+  shortLabel: string;
+  subtitle: string;
+}
+
 export interface MusicVideoMatch {
   available: boolean;
   provider?: 'youtube' | 'direct';
@@ -193,6 +209,7 @@ export interface UserSettings {
   gaplessEnabled: boolean;
   splashMusicEnabled?: boolean;
   musicVideoModeEnabled?: boolean;
+  defaultVideoQuality?: VideoQuality;
 }
 
 export interface AppNotification {

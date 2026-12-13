@@ -21,7 +21,7 @@ import {
   Film,
   Music,
 } from 'lucide-react';
-import { LyricsData, MusicVideoMatch, PlayerMediaMode, Track } from '../types/music';
+import { LyricsData, MusicVideoMatch, PlayerMediaMode, Track, VideoQuality } from '../types/music';
 import { audioEngine, formatTime } from '../lib/audioEngine';
 import { CoverRgbPalette, extractCoverRgbPalette } from '../lib/colorExtractor';
 import { ArtworkImage } from './ArtworkImage';
@@ -49,11 +49,13 @@ interface FullPlayerProps {
   autoFullScreen: boolean;
   rgbCoverBackground: boolean;
   musicVideoModeEnabled: boolean;
+  defaultVideoQuality: VideoQuality;
   mediaMode: PlayerMediaMode;
   videoMatch: MusicVideoMatch | null;
   videoLoading: boolean;
   videoInitialSeekSec: number;
   volume: number;
+  onVolumeChange?: (volume: number) => void;
   videoPlayerRef: React.RefObject<MusicVideoPlayerHandle | null>;
   onSelectMediaMode: (mode: PlayerMediaMode) => void;
   onVideoTimeUpdate: (cur: number, dur: number) => void;
@@ -99,11 +101,13 @@ export function FullPlayer({
   autoFullScreen,
   rgbCoverBackground,
   musicVideoModeEnabled,
+  defaultVideoQuality,
   mediaMode,
   videoMatch,
   videoLoading,
   videoInitialSeekSec,
   volume,
+  onVolumeChange,
   videoPlayerRef,
   onSelectMediaMode,
   onVideoTimeUpdate,
@@ -173,7 +177,9 @@ export function FullPlayer({
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (showSleepMenu) {
+        if (videoPlayerRef.current?.isFullscreen()) {
+          videoPlayerRef.current.exitFullscreen();
+        } else if (showSleepMenu) {
           setShowSleepMenu(false);
         } else if (!document.fullscreenElement) {
           onClose();
@@ -182,7 +188,7 @@ export function FullPlayer({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, showSleepMenu, onClose]);
+  }, [isOpen, showSleepMenu, onClose, videoPlayerRef]);
 
   // Automatically enter native browser fullscreen if enabled when FullPlayer opens
   useEffect(() => {
@@ -681,10 +687,16 @@ export function FullPlayer({
               videoMatch={videoMatch}
               loading={videoLoading}
               isPlaying={isPlaying}
+              currentTime={currentTime}
+              duration={duration}
               initialSeekSeconds={videoInitialSeekSec}
               volume={volume}
+              defaultVideoQuality={defaultVideoQuality}
               onTimeUpdate={onVideoTimeUpdate}
               onPlayStateChange={onVideoPlayStateChange}
+              onTogglePlay={onTogglePlay}
+              onSeek={onSeek}
+              onVolumeChange={onVolumeChange}
               onVideoEnded={onVideoEnded}
               onVideoUnavailable={onVideoUnavailable}
               onBackToAudio={() => onSelectMediaMode('audio')}

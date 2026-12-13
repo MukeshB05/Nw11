@@ -26,6 +26,7 @@
         "spatialAudioEnabled": { "type": "boolean" },
         "gaplessEnabled": { "type": "boolean" },
         "musicVideoModeEnabled": { "type": "boolean" },
+        "defaultVideoQuality": { "type": "string", "enum": ["auto", "2160p", "1440p", "1080p", "720p", "480p", "360p"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

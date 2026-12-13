@@ -3164,11 +3164,16 @@ export default function App() {
           autoFullScreen={settings.autoFullScreen}
           rgbCoverBackground={settings.rgbCoverBackground}
           musicVideoModeEnabled={settings.musicVideoModeEnabled ?? true}
+          defaultVideoQuality={settings.defaultVideoQuality || 'auto'}
           mediaMode={mediaMode}
           videoMatch={videoMatch}
           videoLoading={videoLoading}
           videoInitialSeekSec={videoInitialSeekSec}
           volume={volume}
+          onVolumeChange={(v) => {
+            setVolume(v);
+            audioEngine.setVolume(v);
+          }}
           videoPlayerRef={videoPlayerRef}
           onSelectMediaMode={handleSelectMediaMode}
           onVideoTimeUpdate={(cur, dur) => {
