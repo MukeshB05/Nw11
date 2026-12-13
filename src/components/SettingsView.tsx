@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { User } from 'firebase/auth';
-import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2, Download } from 'lucide-react';
+import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2, Download, Film } from 'lucide-react';
 import {
   GlassAppearance,
   RegionalLanguage,
@@ -465,8 +465,49 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* 5. Automatic Full Screen Mode & Notifications */}
+      {/* 5. Music Video Mode, Full Screen & Notifications */}
       <section className="glass-panel rounded-2xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.07]">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
+              <Film size={17} className="text-[var(--accent-hex)]" />
+              <h2>Music Video Mode</h2>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Enable the AUDIO | VIDEO toggle inside the player to switch seamlessly between album artwork and official widescreen music videos with automatic audio fallback.
+            </p>
+          </div>
+
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.05] border border-white/[0.08] self-start sm:self-auto shrink-0"
+            role="group"
+            aria-label="Music Video Mode"
+          >
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ musicVideoModeEnabled: true })}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[36px] ${
+                (settings.musicVideoModeEnabled ?? true)
+                  ? 'bg-[var(--accent-hex)] text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              ON
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ musicVideoModeEnabled: false })}
+              className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-[36px] ${
+                !(settings.musicVideoModeEnabled ?? true)
+                  ? 'bg-white/[0.16] text-white'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              OFF
+            </button>
+          </div>
+        </div>
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.07]">
           <div className="space-y-1">
             <h2 className="text-white font-display font-semibold text-base">

@@ -10,8 +10,9 @@ import {
   Volume2,
   VolumeX,
   PictureInPicture2,
+  Film,
 } from 'lucide-react';
-import { Track } from '../types/music';
+import { PlayerMediaMode, Track } from '../types/music';
 import { formatTime } from '../lib/audioEngine';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -25,6 +26,9 @@ interface MiniPlayerProps {
   qualityLabel: string;
   sleepRemainingSec: number | null;
   floatingSupported?: boolean;
+  musicVideoModeEnabled?: boolean;
+  mediaMode?: PlayerMediaMode;
+  onWatchVideo?: () => void;
   onToggleFloating?: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -44,6 +48,9 @@ export function MiniPlayer({
   qualityLabel,
   sleepRemainingSec,
   floatingSupported = false,
+  musicVideoModeEnabled = false,
+  mediaMode = 'audio',
+  onWatchVideo,
   onToggleFloating,
   onTogglePlay,
   onPrev,
@@ -103,7 +110,9 @@ export function MiniPlayer({
             <p className="text-[11px] sm:text-xs text-zinc-400 truncate">
               <span>{track.artist}</span>
               <span className="hidden sm:inline mx-1.5 text-zinc-600" aria-hidden="true">·</span>
-              <span className="hidden sm:inline font-mono-tabular text-[11px] text-zinc-500">{qualityLabel}</span>
+              <span className="hidden sm:inline font-mono-tabular text-[11px] text-zinc-500">
+                {mediaMode === 'video' ? 'Music Video' : qualityLabel}
+              </span>
             </p>
           </div>
         </button>
@@ -188,6 +197,23 @@ export function MiniPlayer({
           <span className="hidden md:inline-block text-xs font-mono-tabular text-zinc-400 ml-1 w-22 lg:w-24 text-right">
             {formatTime(currentTime)} / {formatTime(duration)}
           </span>
+
+          {musicVideoModeEnabled && !track.isLocal && onWatchVideo && (
+            <button
+              type="button"
+              onClick={onWatchVideo}
+              className={`min-w-[38px] min-h-[38px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+                mediaMode === 'video'
+                  ? 'border-[var(--accent-hex)]/50 bg-[rgba(var(--accent-rgb),0.16)] text-[var(--accent-hex)]'
+                  : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:text-white hover:bg-white/[0.08]'
+              }`}
+              aria-label="Watch music video"
+              title="Switch to Music Video Mode"
+            >
+              <Film size={15} />
+              <span className="hidden md:inline">Video</span>
+            </button>
+          )}
 
           {floatingSupported && onToggleFloating && (
             <button

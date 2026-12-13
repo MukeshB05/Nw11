@@ -18,12 +18,15 @@ import {
   Search,
   Minus,
   Plus,
+  Film,
+  Music,
 } from 'lucide-react';
-import { LyricsData, Track } from '../types/music';
+import { LyricsData, MusicVideoMatch, PlayerMediaMode, Track } from '../types/music';
 import { audioEngine, formatTime } from '../lib/audioEngine';
 import { CoverRgbPalette, extractCoverRgbPalette } from '../lib/colorExtractor';
 import { ArtworkImage } from './ArtworkImage';
 import { ActionBar } from './ActionBar';
+import { MusicVideoPlayer, MusicVideoPlayerHandle } from './MusicVideoPlayer';
 
 interface FullPlayerProps {
   isOpen: boolean;
@@ -45,6 +48,18 @@ interface FullPlayerProps {
   sleepRemainingSec: number | null;
   autoFullScreen: boolean;
   rgbCoverBackground: boolean;
+  musicVideoModeEnabled: boolean;
+  mediaMode: PlayerMediaMode;
+  videoMatch: MusicVideoMatch | null;
+  videoLoading: boolean;
+  videoInitialSeekSec: number;
+  volume: number;
+  videoPlayerRef: React.RefObject<MusicVideoPlayerHandle | null>;
+  onSelectMediaMode: (mode: PlayerMediaMode) => void;
+  onVideoTimeUpdate: (cur: number, dur: number) => void;
+  onVideoPlayStateChange: (playing: boolean) => void;
+  onVideoEnded: () => void;
+  onVideoUnavailable: (reason: string) => void;
   onSetSleepTimer: (minutes: number | null) => void;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -83,6 +98,18 @@ export function FullPlayer({
   sleepRemainingSec,
   autoFullScreen,
   rgbCoverBackground,
+  musicVideoModeEnabled,
+  mediaMode,
+  videoMatch,
+  videoLoading,
+  videoInitialSeekSec,
+  volume,
+  videoPlayerRef,
+  onSelectMediaMode,
+  onVideoTimeUpdate,
+  onVideoPlayStateChange,
+  onVideoEnded,
+  onVideoUnavailable,
   onSetSleepTimer,
   onTogglePlay,
   onPrev,
@@ -258,9 +285,9 @@ export function FullPlayer({
     });
   }, [activeSyncedIdx, activePlainIdx, isOpen, autoScroll, viewMode, lyrics.synced.length, lyrics.plain.length]);
 
-  // Live Audio Spectrum Visualizer (active in Cover mode)
+  // Live Audio Spectrum Visualizer (active in Cover audio mode)
   useEffect(() => {
-    if (!isOpen || viewMode !== 'cover') return;
+    if (!isOpen || viewMode !== 'cover' || mediaMode === 'video') return;
     let rafId = 0;
     const freqData = new Uint8Array(new ArrayBuffer(64));
 
@@ -316,6 +343,15 @@ export function FullPlayer({
   const secondaryRgbStr = `${coverRgb.secondary[0]}, ${coverRgb.secondary[1]}, ${coverRgb.secondary[2]}`;
   const glowRgbStr = `${coverRgb.glow[0]}, ${coverRgb.glow[1]}, ${coverRgb.glow[2]}`;
 
+  const isVideoView = musicVideoModeEnabled && mediaMode === 'video' && !track.isLocal;
+
+  const handleSelectAudioTab = (tab: FullViewMode) => {
+    setViewMode(tab);
+    if (mediaMode === 'video') {
+      onSelectMediaMode('audio');
+    }
+  };
+
   return (
     <div
       ref={containerRef}
@@ -356,7 +392,7 @@ export function FullPlayer({
       />
       <div className="absolute inset-0 bg-black/25 pointer-events-none" />
 
-      {/* Top Header with Center Cover / Lyrics Switcher */}
+      {/* Top Header with AUDIO | VIDEO Toggle and Center View Switcher */}
       <header className="relative z-20 flex items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 border-b border-white/[0.07] shrink-0">
         <button
           type="button"
@@ -367,56 +403,101 @@ export function FullPlayer({
           <span>Minimize</span>
         </button>
 
-        {/* Center View Switcher: Cover | Lyrics | Queue (Tablet & Desktop inline, mobile below header) */}
-        <div
-          className="hidden sm:flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]"
-          role="tablist"
-          aria-label="Player view mode"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'cover'}
-            onClick={() => setViewMode('cover')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              viewMode === 'cover'
-                ? 'bg-[var(--accent-hex)] text-zinc-950'
-                : 'text-zinc-300 hover:text-white'
-            }`}
-          >
-            <Disc3 size={14} />
-            <span>Cover</span>
-          </button>
+        {/* Center Switchers: AUDIO | VIDEO + Cover | Lyrics | Up Next (Desktop/Tablet) */}
+        <div className="hidden sm:flex items-center gap-2 min-w-0">
+          {musicVideoModeEnabled && !track.isLocal && (
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.07] border border-white/[0.1]"
+              role="group"
+              aria-label="Audio or Video playback mode"
+            >
+              <button
+                type="button"
+                aria-pressed={!isVideoView}
+                onClick={() => {
+                  setViewMode('cover');
+                  onSelectMediaMode('audio');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold tracking-wider transition-colors whitespace-nowrap ${
+                  !isVideoView
+                    ? 'bg-[var(--accent-hex)] text-zinc-950'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                <Music size={12} />
+                <span>AUDIO</span>
+              </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'lyrics'}
-            onClick={() => setViewMode('lyrics')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              viewMode === 'lyrics'
-                ? 'bg-[var(--accent-hex)] text-zinc-950'
-                : 'text-zinc-300 hover:text-white'
-            }`}
-          >
-            <AlignLeft size={14} />
-            <span>Lyrics</span>
-          </button>
+              <button
+                type="button"
+                aria-pressed={isVideoView}
+                onClick={() => {
+                  setViewMode('cover');
+                  onSelectMediaMode('video');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold tracking-wider transition-colors whitespace-nowrap ${
+                  isVideoView
+                    ? 'bg-[var(--accent-hex)] text-zinc-950'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                <Film size={12} />
+                <span>VIDEO</span>
+              </button>
+            </div>
+          )}
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'queue'}
-            onClick={() => setViewMode('queue')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              viewMode === 'queue'
-                ? 'bg-[var(--accent-hex)] text-zinc-950'
-                : 'text-zinc-300 hover:text-white'
-            }`}
+          <div
+            className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]"
+            role="tablist"
+            aria-label="Player view mode"
           >
-            <ListMusic size={14} />
-            <span>Up Next ({queue.length})</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isVideoView && viewMode === 'cover'}
+              onClick={() => handleSelectAudioTab('cover')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                !isVideoView && viewMode === 'cover'
+                  ? 'bg-[var(--accent-hex)] text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <Disc3 size={14} />
+              <span>Cover</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isVideoView && viewMode === 'lyrics'}
+              onClick={() => handleSelectAudioTab('lyrics')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                !isVideoView && viewMode === 'lyrics'
+                  ? 'bg-[var(--accent-hex)] text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <AlignLeft size={14} />
+              <span>Lyrics</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isVideoView && viewMode === 'queue'}
+              onClick={() => handleSelectAudioTab('queue')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                !isVideoView && viewMode === 'queue'
+                  ? 'bg-[var(--accent-hex)] text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <ListMusic size={14} />
+              <span className="hidden md:inline">Up Next ({queue.length})</span>
+              <span className="md:hidden">Queue ({queue.length})</span>
+            </button>
+          </div>
         </div>
 
         {/* Right Header Utilities */}
@@ -478,18 +559,65 @@ export function FullPlayer({
 
           <button
             type="button"
-            onClick={toggleNativeFullscreen}
+            onClick={() => {
+              if (isVideoView && videoMatch?.available) {
+                videoPlayerRef.current?.toggleFullscreen();
+              } else {
+                toggleNativeFullscreen();
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium border border-white/[0.1] text-zinc-300 hover:text-white bg-white/[0.04] whitespace-nowrap"
-            title={isNativeFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
-            aria-label={isNativeFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+            title={isVideoView ? 'Fullscreen Music Video' : isNativeFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
+            aria-label={isVideoView ? 'Fullscreen Music Video' : isNativeFullscreen ? 'Exit Full Screen' : 'Enter Full Screen'}
           >
             {isNativeFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
         </div>
       </header>
 
-      {/* Mobile View Switcher Bar: Cover | Lyrics | Up Next */}
-      <div className="sm:hidden relative z-10 px-4 pt-2.5 pb-1 flex justify-center shrink-0">
+      {/* Mobile Switcher Bar: AUDIO | VIDEO + Cover | Lyrics | Queue */}
+      <div className="sm:hidden relative z-10 px-3 pt-2 pb-1 flex flex-wrap items-center justify-center gap-1.5 shrink-0">
+        {musicVideoModeEnabled && !track.isLocal && (
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.07] border border-white/[0.1]"
+            role="group"
+            aria-label="Audio or Video playback mode"
+          >
+            <button
+              type="button"
+              aria-pressed={!isVideoView}
+              onClick={() => {
+                setViewMode('cover');
+                onSelectMediaMode('audio');
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold tracking-wider transition-colors whitespace-nowrap ${
+                !isVideoView
+                  ? 'bg-[var(--accent-hex)] text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <Music size={11} />
+              <span>AUDIO</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={isVideoView}
+              onClick={() => {
+                setViewMode('cover');
+                onSelectMediaMode('video');
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold tracking-wider transition-colors whitespace-nowrap ${
+                isVideoView
+                  ? 'bg-[var(--accent-hex)] text-zinc-950'
+                  : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <Film size={11} />
+              <span>VIDEO</span>
+            </button>
+          </div>
+        )}
+
         <div
           className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]"
           role="tablist"
@@ -498,52 +626,191 @@ export function FullPlayer({
           <button
             type="button"
             role="tab"
-            aria-selected={viewMode === 'cover'}
-            onClick={() => setViewMode('cover')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              viewMode === 'cover'
+            aria-selected={!isVideoView && viewMode === 'cover'}
+            onClick={() => handleSelectAudioTab('cover')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              !isVideoView && viewMode === 'cover'
                 ? 'bg-[var(--accent-hex)] text-zinc-950'
                 : 'text-zinc-300 hover:text-white'
             }`}
           >
-            <Disc3 size={13} />
+            <Disc3 size={12} />
             <span>Cover</span>
           </button>
 
           <button
             type="button"
             role="tab"
-            aria-selected={viewMode === 'lyrics'}
-            onClick={() => setViewMode('lyrics')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              viewMode === 'lyrics'
+            aria-selected={!isVideoView && viewMode === 'lyrics'}
+            onClick={() => handleSelectAudioTab('lyrics')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              !isVideoView && viewMode === 'lyrics'
                 ? 'bg-[var(--accent-hex)] text-zinc-950'
                 : 'text-zinc-300 hover:text-white'
             }`}
           >
-            <AlignLeft size={13} />
+            <AlignLeft size={12} />
             <span>Lyrics</span>
           </button>
 
           <button
             type="button"
             role="tab"
-            aria-selected={viewMode === 'queue'}
-            onClick={() => setViewMode('queue')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-              viewMode === 'queue'
+            aria-selected={!isVideoView && viewMode === 'queue'}
+            onClick={() => handleSelectAudioTab('queue')}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              !isVideoView && viewMode === 'queue'
                 ? 'bg-[var(--accent-hex)] text-zinc-950'
                 : 'text-zinc-300 hover:text-white'
             }`}
           >
-            <ListMusic size={13} />
+            <ListMusic size={12} />
             <span>Queue ({queue.length})</span>
           </button>
         </div>
       </div>
 
       {/* Main Stage */}
-      {viewMode === 'cover' ? (
+      {isVideoView ? (
+        /* VIDEO MODE — Widescreen Official Music Video + Synchronized Playback Controls */
+        <div className="relative z-10 flex-1 overflow-y-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-4 flex flex-col items-center justify-center">
+          <div className="w-full max-w-4xl mx-auto flex flex-col items-center space-y-3 sm:space-y-3.5 landscape:space-y-2">
+            <MusicVideoPlayer
+              ref={videoPlayerRef}
+              track={track}
+              videoMatch={videoMatch}
+              loading={videoLoading}
+              isPlaying={isPlaying}
+              initialSeekSeconds={videoInitialSeekSec}
+              volume={volume}
+              onTimeUpdate={onVideoTimeUpdate}
+              onPlayStateChange={onVideoPlayStateChange}
+              onVideoEnded={onVideoEnded}
+              onVideoUnavailable={onVideoUnavailable}
+              onBackToAudio={() => onSelectMediaMode('audio')}
+            />
+
+            {/* Track & Video Info */}
+            <div className="w-full max-w-2xl space-y-0.5 text-center px-2">
+              <h2 className="font-display text-lg sm:text-2xl font-bold text-white truncate">
+                {track.title}
+              </h2>
+              <p className="text-xs sm:text-sm text-zinc-300 truncate">
+                {track.artist}
+                {videoMatch?.available && videoMatch.channel ? ` · ${videoMatch.channel}` : ''}
+              </p>
+              <p className="text-[11px] sm:text-xs text-zinc-500 truncate">
+                {videoMatch?.available
+                  ? `Official Music Video${videoMatch.title ? ` · ${videoMatch.title}` : ''}`
+                  : videoLoading
+                  ? 'Matching Official Music Video...'
+                  : 'Audio Fallback Ready'}
+              </p>
+            </div>
+
+            {/* Action Bar + Fullscreen Video Shortcut */}
+            <div className="w-full flex flex-wrap items-center justify-center gap-2">
+              <ActionBar
+                track={track}
+                isLiked={isLiked}
+                isOffline={isOffline}
+                isDownloading={isDownloading}
+                onToggleLike={onToggleLike}
+                onAddToPlaylist={onAddToPlaylist}
+                onDownload={onDownload}
+                onShare={onShare}
+                compact
+              />
+              {videoMatch?.available && (
+                <button
+                  type="button"
+                  onClick={() => videoPlayerRef.current?.toggleFullscreen()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs font-semibold text-white transition-colors whitespace-nowrap"
+                >
+                  <Maximize2 size={13} className="text-[var(--accent-hex)]" />
+                  <span>Fullscreen Video</span>
+                </button>
+              )}
+            </div>
+
+            {/* Synchronized Seekbar */}
+            <div className="w-full max-w-xl mx-auto space-y-1 pt-0.5">
+              <input
+                type="range"
+                min={0}
+                max={duration > 0 ? duration : 100}
+                step={0.5}
+                value={Math.min(currentTime, duration || 100)}
+                onChange={(e) => onSeek(parseFloat(e.target.value))}
+                style={{
+                  background: `linear-gradient(to right, var(--accent-hex) ${progressPct}%, rgba(255,255,255,0.2) ${progressPct}%)`,
+                }}
+                className="w-full seek-slider"
+                aria-label="Seek music video position"
+              />
+              <div className="flex justify-between text-xs font-mono-tabular text-zinc-400">
+                <span>{formatTime(currentTime)}</span>
+                <span>{formatTime(duration)}</span>
+              </div>
+            </div>
+
+            {/* Synchronized Transport Controls */}
+            <div className="w-full max-w-[340px] mx-auto flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                onClick={onToggleShuffle}
+                className={`min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl transition-colors ${
+                  shuffle ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
+                }`}
+                aria-label="Toggle shuffle"
+              >
+                <Shuffle size={18} />
+              </button>
+
+              <button
+                type="button"
+                onClick={onPrev}
+                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                aria-label="Previous track"
+              >
+                <SkipBack size={22} />
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-xl"
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isPlaying ? <Pause size={22} className="fill-current" /> : <Play size={22} className="fill-current ml-0.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={onNext}
+                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                aria-label="Next track"
+              >
+                <SkipForward size={22} />
+              </button>
+
+              <button
+                type="button"
+                onClick={onCycleRepeat}
+                className={`min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl transition-colors relative ${
+                  repeatMode !== 'off' ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
+                }`}
+                aria-label={`Repeat mode: ${repeatMode}`}
+              >
+                <Repeat size={18} />
+                {repeatMode === 'one' && (
+                  <span className="absolute text-[9px] font-bold bottom-2 right-2">1</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : viewMode === 'cover' ? (
         /* COVER MODE — Centered Artwork & Controls without center volume clutter */
         <div className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-2.5 sm:py-4 flex flex-col items-center justify-center">
           <div className="w-full max-w-xl mx-auto flex flex-col items-center space-y-3 sm:space-y-3.5">

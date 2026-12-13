@@ -1297,6 +1297,58 @@ class StudioAudioEngine {
     return this.seek(cur + deltaSeconds);
   }
 
+  public preparePausedUrl(url: string): void {
+    this.currentUrl = url;
+    const wantDsp = this.needsWebAudioDsp();
+    const targetKey: DeckKey = wantDsp && this.isGraphConnected ? 'dspA' : 'nativeA';
+    const deck = this.getDeck(targetKey);
+
+    this.crossfadeTriggered = false;
+    this.gaplessTriggered = false;
+    this.clearStallWatchdog();
+    this.clearNativeCrossfadeTimer();
+    this.desiredPlaying = false;
+    this.switchingDecks = true;
+    try {
+      for (const d of this.getAllDecks()) {
+        d.pause();
+        d.currentTime = 0;
+      }
+      this.activeDeckKey = targetKey;
+      deck.src = url;
+      deck.preload = 'auto';
+      deck.load();
+    } finally {
+      this.switchingDecks = false;
+    }
+  }
+
+  public async syncPositionAndPlay(seconds: number, shouldPlay: boolean): Promise<void> {
+    const deck = this.getDeck(this.activeDeckKey);
+    const clampedTarget = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+
+    const applySeek = () => {
+      const dur = Number.isFinite(deck.duration) ? deck.duration : 0;
+      if (dur > 0) {
+        deck.currentTime = Math.max(0, Math.min(Math.max(0, dur - 0.25), clampedTarget));
+      }
+      this.gaplessTriggered = false;
+      this.crossfadeTriggered = false;
+    };
+
+    if (deck.readyState >= 1 && Number.isFinite(deck.duration) && deck.duration > 0) {
+      applySeek();
+    } else if (deck.src) {
+      deck.addEventListener('loadedmetadata', applySeek, { once: true });
+    }
+
+    if (shouldPlay) {
+      await this.togglePlay(true);
+    } else {
+      await this.togglePlay(false);
+    }
+  }
+
   public getPosition(): { position: number; duration: number } {
     const deck = this.getDeck(this.activeDeckKey);
     return {

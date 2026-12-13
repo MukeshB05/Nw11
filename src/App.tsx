@@ -23,6 +23,8 @@ import {
   DownloadQuality,
   DownloadStat,
   LyricsData,
+  MusicVideoMatch,
+  PlayerMediaMode,
   RegionalLanguage,
   SectionId,
   StreamingQuality,
@@ -73,6 +75,7 @@ import {
   fetchSongById,
   fetchTrackLyrics,
   getBestStreamUrl,
+  resolveTrackMusicVideo,
   searchAlbums,
   searchPlaylists,
   searchSongs,
@@ -115,6 +118,7 @@ import { PlaylistArtwork } from './components/PlaylistArtwork';
 import { SplashScreen } from './components/SplashScreen';
 import { BrandLogo } from './components/BrandLogo';
 import { splashAudio } from './lib/splashAudio';
+import { MusicVideoPlayerHandle } from './components/MusicVideoPlayer';
 
 const STORAGE_KEYS = {
   settings: 'dreamly5_settings_v1',
@@ -251,6 +255,15 @@ export default function App() {
     localStorage.setItem('dreamly5_volume_v3', String(volume));
   }, [volume]);
 
+  // Music Video Mode State
+  const [mediaMode, setMediaMode] = useState<PlayerMediaMode>('audio');
+  const [videoMatch, setVideoMatch] = useState<MusicVideoMatch | null>(null);
+  const [videoLoading, setVideoLoading] = useState(false);
+  const [videoInitialSeekSec, setVideoInitialSeekSec] = useState(0);
+  const videoPlayerRef = useRef<MusicVideoPlayerHandle | null>(null);
+  const mediaModeRef = useRef<PlayerMediaMode>('audio');
+  const videoRequestIdRef = useRef(0);
+
   // Lyrics State
   const [lyrics, setLyrics] = useState<LyricsData>({ synced: [], plain: [], source: 'none' });
   const [lyricsLoading, setLyricsLoading] = useState(false);
@@ -265,6 +278,8 @@ export default function App() {
   // Refs for callbacks inside audioEngine & auth listeners
   const queueRef = useRef<Track[]>([]);
   const currentTrackRef = useRef<Track | null>(null);
+  const isPlayingRef = useRef(false);
+  const currentTimeRef = useRef(0);
   const repeatModeRef = useRef<'off' | 'all' | 'one'>('off');
   const shuffleRef = useRef(false);
   const settingsRef = useRef(settings);
@@ -276,13 +291,16 @@ export default function App() {
   useEffect(() => {
     queueRef.current = queue;
     currentTrackRef.current = currentTrack;
+    isPlayingRef.current = isPlaying;
+    currentTimeRef.current = currentTime;
+    mediaModeRef.current = mediaMode;
     repeatModeRef.current = repeatMode;
     shuffleRef.current = shuffle;
     settingsRef.current = settings;
     favoritesRef.current = favorites;
     recentsRef.current = recentlyPlayed;
     playlistsRef.current = playlists;
-  }, [queue, currentTrack, repeatMode, shuffle, settings, favorites, recentlyPlayed, playlists]);
+  }, [queue, currentTrack, isPlaying, currentTime, mediaMode, repeatMode, shuffle, settings, favorites, recentlyPlayed, playlists]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -650,6 +668,159 @@ export default function App() {
     []
   );
 
+  const loadVideoForTrack = useCallback(
+    async (trackToLoad: Track, fallbackToAudioOnMiss = false): Promise<MusicVideoMatch> => {
+      const reqId = ++videoRequestIdRef.current;
+      setVideoMatch(null);
+      setVideoLoading(true);
+      try {
+        const match = await resolveTrackMusicVideo(trackToLoad);
+        if (videoRequestIdRef.current !== reqId) return match;
+        if (currentTrackRef.current && currentTrackRef.current.id !== trackToLoad.id) return match;
+        setVideoMatch(match);
+
+        if (!match.available && (fallbackToAudioOnMiss || mediaModeRef.current === 'video')) {
+          const resumeSec = currentTimeRef.current;
+          const shouldPlay = isPlayingRef.current;
+          mediaModeRef.current = 'audio';
+          setMediaMode('audio');
+          audioEngine.unlock();
+          audioEngine.syncPositionAndPlay(resumeSec, shouldPlay).catch(() => {});
+          showToast(match.reason || 'Music video unavailable — continuing audio playback.');
+        }
+        return match;
+      } catch {
+        const fail: MusicVideoMatch = { available: false, reason: 'Could not load music video.' };
+        if (videoRequestIdRef.current === reqId) {
+          setVideoMatch(fail);
+          if (fallbackToAudioOnMiss || mediaModeRef.current === 'video') {
+            const resumeSec = currentTimeRef.current;
+            const shouldPlay = isPlayingRef.current;
+            mediaModeRef.current = 'audio';
+            setMediaMode('audio');
+            audioEngine.unlock();
+            audioEngine.syncPositionAndPlay(resumeSec, shouldPlay).catch(() => {});
+            showToast(fail.reason || 'Music video unavailable — continuing audio playback.');
+          }
+        }
+        return fail;
+      } finally {
+        if (videoRequestIdRef.current === reqId) {
+          setVideoLoading(false);
+        }
+      }
+    },
+    [showToast]
+  );
+
+  const handleSelectMediaMode = useCallback(
+    (nextMode: PlayerMediaMode) => {
+      const curTrack = currentTrackRef.current;
+      if (!curTrack) return;
+
+      if (nextMode === 'video') {
+        if (!(settingsRef.current.musicVideoModeEnabled ?? true)) {
+          showToast('Enable Music Video Mode in Settings first.');
+          return;
+        }
+        if (curTrack.isLocal) {
+          showToast('Music videos are only available for streaming tracks.');
+          return;
+        }
+        if (mediaModeRef.current === 'video') {
+          setFullPlayerOpen(true);
+          return;
+        }
+
+        const pos = audioEngine.getPosition();
+        const syncSec = Number.isFinite(pos.position) ? pos.position : currentTimeRef.current;
+        const wasPlaying = isPlayingRef.current;
+
+        // Immediately switch reference & pause audio so there is never double sound
+        mediaModeRef.current = 'video';
+        audioEngine.togglePlay(false).catch(() => {});
+        setVideoInitialSeekSec(syncSec);
+        setIsPlaying(wasPlaying);
+        setMediaMode('video');
+        setFullPlayerOpen(true);
+
+        if (videoMatch && videoMatch.available) {
+          return;
+        }
+        if (videoMatch && !videoMatch.available) {
+          mediaModeRef.current = 'audio';
+          setMediaMode('audio');
+          audioEngine.unlock();
+          audioEngine.syncPositionAndPlay(syncSec, wasPlaying).catch(() => {});
+          showToast(videoMatch.reason || 'Official music video unavailable — continuing audio.');
+          return;
+        }
+        loadVideoForTrack(curTrack, true);
+        return;
+      }
+
+      // Switching back from VIDEO -> AUDIO
+      if (mediaModeRef.current === 'audio') return;
+      const vPos = videoPlayerRef.current?.getPosition();
+      const syncSec =
+        vPos && Number.isFinite(vPos.position) && vPos.position >= 0
+          ? vPos.position
+          : currentTimeRef.current;
+      const shouldPlay = isPlayingRef.current;
+
+      mediaModeRef.current = 'audio';
+      setMediaMode('audio');
+      audioEngine.unlock();
+      audioEngine.syncPositionAndPlay(syncSec, shouldPlay).catch(() => {});
+    },
+    [videoMatch, loadVideoForTrack, showToast]
+  );
+
+  const handleVideoUnavailable = useCallback(
+    (reason: string) => {
+      const vPos = videoPlayerRef.current?.getPosition();
+      const syncSec =
+        vPos && Number.isFinite(vPos.position) && vPos.position > 0
+          ? vPos.position
+          : currentTimeRef.current;
+      const shouldPlay = isPlayingRef.current;
+
+      setVideoMatch((prev) => (prev ? { ...prev, available: false, reason } : { available: false, reason }));
+      mediaModeRef.current = 'audio';
+      setMediaMode('audio');
+      audioEngine.unlock();
+      audioEngine.syncPositionAndPlay(syncSec, shouldPlay).catch(() => {});
+      showToast(reason);
+    },
+    [showToast]
+  );
+
+  const handleUnifiedTogglePlay = useCallback(() => {
+    if (mediaModeRef.current === 'video') {
+      const next = !isPlayingRef.current;
+      setIsPlaying(next);
+      videoPlayerRef.current?.setPlaying(next);
+    } else {
+      audioEngine.togglePlay().catch(() => {});
+    }
+  }, []);
+
+  const handleUnifiedSeek = useCallback((sec: number) => {
+    if (mediaModeRef.current === 'video') {
+      videoPlayerRef.current?.seek(sec);
+      setCurrentTime(sec);
+    } else {
+      audioEngine.seek(sec);
+    }
+  }, []);
+
+  // Automatically return to audio mode if user disables Music Video Mode in Settings
+  useEffect(() => {
+    if (!(settings.musicVideoModeEnabled ?? true) && mediaMode === 'video') {
+      handleSelectMediaMode('audio');
+    }
+  }, [settings.musicVideoModeEnabled, mediaMode, handleSelectMediaMode]);
+
   // Play track core function
   const playTrack = useCallback(
     async (rawTrack: Track, nextQueue?: Track[], withCrossfade = false) => {
@@ -675,17 +846,33 @@ export default function App() {
         return;
       }
 
+      const stayInVideoMode =
+        mediaModeRef.current === 'video' &&
+        (settingsRef.current.musicVideoModeEnabled ?? true) &&
+        !playableTrack.isLocal;
+
+      if (!stayInVideoMode && mediaModeRef.current === 'video') {
+        mediaModeRef.current = 'audio';
+        setMediaMode('audio');
+      }
+
       setCurrentTrack(playableTrack);
       setCurrentTime(0);
+      setVideoInitialSeekSec(0);
       setDuration(playableTrack.duration || 0);
       if (settingsRef.current.autoFullScreen) {
         setFullPlayerOpen(true);
       }
 
-      try {
-        await audioEngine.playUrl(streamUrl, withCrossfade);
-      } catch {
-        showToast('Playback blocked or stream unavailable — tap Play again.');
+      if (stayInVideoMode) {
+        audioEngine.preparePausedUrl(streamUrl);
+        setIsPlaying(true);
+      } else {
+        try {
+          await audioEngine.playUrl(streamUrl, withCrossfade);
+        } catch {
+          showToast('Playback blocked or stream unavailable — tap Play again.');
+        }
       }
 
       // Dynamic artwork check via iTunes Search API if artwork missing
@@ -706,13 +893,20 @@ export default function App() {
       // Fetch lyrics + smart recommendations in background
       loadLyricsForTrack(playableTrack);
 
+      if ((settingsRef.current.musicVideoModeEnabled ?? true) && !playableTrack.isLocal) {
+        loadVideoForTrack(playableTrack, stayInVideoMode);
+      } else {
+        setVideoMatch(null);
+        setVideoLoading(false);
+      }
+
       if (!playableTrack.isLocal) {
         fetchSmartRecommendations(playableTrack.id).then((recs) => {
           if (recs.length > 0) setRecommendations(recs);
         });
       }
     },
-    [user, showToast, loadLyricsForTrack]
+    [user, showToast, loadLyricsForTrack, loadVideoForTrack]
   );
 
   const playNext = useCallback(
@@ -722,8 +916,15 @@ export default function App() {
       if (q.length === 0) return;
 
       if (repeatModeRef.current === 'one' && cur && !withCrossfade) {
-        audioEngine.seek(0);
-        audioEngine.togglePlay(true);
+        if (mediaModeRef.current === 'video') {
+          videoPlayerRef.current?.seek(0);
+          videoPlayerRef.current?.setPlaying(true);
+          setCurrentTime(0);
+          setIsPlaying(true);
+        } else {
+          audioEngine.seek(0);
+          audioEngine.togglePlay(true);
+        }
         return;
       }
 
@@ -752,14 +953,19 @@ export default function App() {
     const q = queueRef.current;
     const cur = currentTrackRef.current;
     if (q.length === 0) return;
-    if (currentTime > 4) {
-      audioEngine.seek(0);
+    if (currentTimeRef.current > 4) {
+      if (mediaModeRef.current === 'video') {
+        videoPlayerRef.current?.seek(0);
+        setCurrentTime(0);
+      } else {
+        audioEngine.seek(0);
+      }
       return;
     }
     const curIdx = cur ? q.findIndex((t) => t.id === cur.id) : 0;
     const prevIdx = curIdx <= 0 ? q.length - 1 : curIdx - 1;
     playTrack(q[prevIdx], undefined, false);
-  }, [currentTime, playTrack]);
+  }, [playTrack]);
 
   const playNextRef = useRef(playNext);
   const playPrevRef = useRef(playPrev);
@@ -818,19 +1024,27 @@ export default function App() {
     settings.streamingQuality,
   ]);
 
-  // Wire audio engine callbacks
+  // Wire audio engine callbacks (suppressed during Video Mode to avoid state conflicts)
   useEffect(() => {
     audioEngine.setCallbacks({
       onTimeUpdate: (cur, dur) => {
+        if (mediaModeRef.current === 'video') return;
         setCurrentTime(cur);
         if (dur > 0) {
           setDuration(dur);
           syncMediaSessionPosition(cur, dur);
         }
       },
-      onEnded: () => playNext(false),
-      onCrossfadeTrigger: () => playNext(true),
+      onEnded: () => {
+        if (mediaModeRef.current === 'video') return;
+        playNext(false);
+      },
+      onCrossfadeTrigger: () => {
+        if (mediaModeRef.current === 'video') return;
+        playNext(true);
+      },
       onPlayStateChange: (playing) => {
+        if (mediaModeRef.current === 'video') return;
         setIsPlaying(playing);
         syncMediaSessionPlaybackState(playing, Boolean(currentTrackRef.current));
         const pos = audioEngine.getPosition();
@@ -838,7 +1052,10 @@ export default function App() {
           syncMediaSessionPosition(pos.position, pos.duration, true);
         }
       },
-      onError: (msg) => showToast(msg),
+      onError: (msg) => {
+        if (mediaModeRef.current === 'video') return;
+        showToast(msg);
+      },
     });
   }, [playNext, showToast]);
 
@@ -847,7 +1064,10 @@ export default function App() {
     syncMediaSessionMetadata(currentTrack);
     syncMediaSessionPlaybackState(isPlaying, Boolean(currentTrack));
     if (currentTrack) {
-      const pos = audioEngine.getPosition();
+      const pos =
+        mediaModeRef.current === 'video'
+          ? videoPlayerRef.current?.getPosition() || { position: currentTimeRef.current, duration: currentTrack.duration || 0 }
+          : audioEngine.getPosition();
       const dur = pos.duration || currentTrack.duration || 0;
       if (dur > 0) {
         syncMediaSessionPosition(pos.position, dur, true);
@@ -859,14 +1079,25 @@ export default function App() {
   useEffect(() => {
     floatingMiniPlayer.setCallbacks({
       onTogglePlay: () => {
-        audioEngine.togglePlay().catch(() => {});
+        if (mediaModeRef.current === 'video') {
+          const next = !isPlayingRef.current;
+          setIsPlaying(next);
+          videoPlayerRef.current?.setPlaying(next);
+        } else {
+          audioEngine.togglePlay().catch(() => {});
+        }
       },
       onPrev: () => playPrevRef.current(),
       onNext: () => playNextRef.current(false),
       onSeek: (sec) => {
-        const res = audioEngine.seek(sec);
-        setCurrentTime(res.position);
-        if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+        if (mediaModeRef.current === 'video') {
+          videoPlayerRef.current?.seek(sec);
+          setCurrentTime(sec);
+        } else {
+          const res = audioEngine.seek(sec);
+          setCurrentTime(res.position);
+          if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+        }
       },
     });
   }, []);
@@ -884,31 +1115,64 @@ export default function App() {
   useEffect(() => {
     const unregister = registerMediaSessionHandlers({
       onPlay: () => {
-        audioEngine.togglePlay(true).catch(() => {});
+        if (mediaModeRef.current === 'video') {
+          setIsPlaying(true);
+          videoPlayerRef.current?.setPlaying(true);
+        } else {
+          audioEngine.togglePlay(true).catch(() => {});
+        }
       },
       onPause: () => {
-        audioEngine.togglePlay(false).catch(() => {});
+        if (mediaModeRef.current === 'video') {
+          setIsPlaying(false);
+          videoPlayerRef.current?.setPlaying(false);
+        } else {
+          audioEngine.togglePlay(false).catch(() => {});
+        }
       },
       onPreviousTrack: () => playPrevRef.current(),
       onNextTrack: () => playNextRef.current(false),
       onSeekTo: (seekTime) => {
-        const res = audioEngine.seek(seekTime);
-        setCurrentTime(res.position);
-        if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+        if (mediaModeRef.current === 'video') {
+          videoPlayerRef.current?.seek(seekTime);
+          setCurrentTime(seekTime);
+        } else {
+          const res = audioEngine.seek(seekTime);
+          setCurrentTime(res.position);
+          if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+        }
       },
       onSeekBackward: (offsetSec) => {
-        const res = audioEngine.seekBy(-offsetSec);
-        setCurrentTime(res.position);
-        if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+        if (mediaModeRef.current === 'video') {
+          const target = Math.max(0, currentTimeRef.current - offsetSec);
+          videoPlayerRef.current?.seek(target);
+          setCurrentTime(target);
+        } else {
+          const res = audioEngine.seekBy(-offsetSec);
+          setCurrentTime(res.position);
+          if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+        }
       },
       onSeekForward: (offsetSec) => {
-        const res = audioEngine.seekBy(offsetSec);
-        setCurrentTime(res.position);
-        if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+        if (mediaModeRef.current === 'video') {
+          const target = currentTimeRef.current + offsetSec;
+          videoPlayerRef.current?.seek(target);
+          setCurrentTime(target);
+        } else {
+          const res = audioEngine.seekBy(offsetSec);
+          setCurrentTime(res.position);
+          if (res.duration > 0) syncMediaSessionPosition(res.position, res.duration, true);
+        }
       },
       onStop: () => {
-        audioEngine.togglePlay(false).catch(() => {});
-        audioEngine.seek(0);
+        if (mediaModeRef.current === 'video') {
+          videoPlayerRef.current?.setPlaying(false);
+          videoPlayerRef.current?.seek(0);
+          setIsPlaying(false);
+        } else {
+          audioEngine.togglePlay(false).catch(() => {});
+          audioEngine.seek(0);
+        }
         setCurrentTime(0);
         syncMediaSessionPlaybackState(false, Boolean(currentTrackRef.current));
       },
@@ -918,7 +1182,10 @@ export default function App() {
       audioEngine.handleAppVisibilityChange();
       if (document.visibilityState === 'visible' && currentTrackRef.current) {
         syncMediaSessionMetadata(currentTrackRef.current);
-        const pos = audioEngine.getPosition();
+        const pos =
+          mediaModeRef.current === 'video'
+            ? videoPlayerRef.current?.getPosition() || { position: currentTimeRef.current, duration: currentTrackRef.current.duration || 0 }
+            : audioEngine.getPosition();
         if (pos.duration > 0) {
           syncMediaSessionPosition(pos.position, pos.duration, true);
         }
@@ -937,6 +1204,10 @@ export default function App() {
     if (sleepRemainingSec === null) return;
     if (sleepRemainingSec <= 0) {
       audioEngine.togglePlay(false);
+      if (mediaModeRef.current === 'video') {
+        videoPlayerRef.current?.setPlaying(false);
+        setIsPlaying(false);
+      }
       audioEngine.fadeVolumeForSleep(1);
       setSleepRemainingSec(null);
       showToast('Sleep timer finished — playback paused.');
@@ -2693,6 +2964,10 @@ export default function App() {
                 onWakeLockStatusChange={setWakeLockStatus}
                 onPauseMusic={() => {
                   audioEngine.togglePlay(false).catch(() => {});
+                  if (mediaModeRef.current === 'video') {
+                    videoPlayerRef.current?.setPlaying(false);
+                    setIsPlaying(false);
+                  }
                 }}
                 onClose={() => setActiveSection('home')}
                 autoFullScreen={settings.autoFullScreen}
@@ -2810,6 +3085,10 @@ export default function App() {
                 }}
                 onPreviewSplash={() => {
                   audioEngine.togglePlay(false);
+                  if (mediaModeRef.current === 'video') {
+                    videoPlayerRef.current?.setPlaying(false);
+                    setIsPlaying(false);
+                  }
                   setShowSplash(true);
                 }}
               />
@@ -2836,6 +3115,9 @@ export default function App() {
           qualityLabel={qualityLabel}
           sleepRemainingSec={sleepRemainingSec}
           floatingSupported={isFloatingMiniPlayerSupported()}
+          musicVideoModeEnabled={settings.musicVideoModeEnabled ?? true}
+          mediaMode={mediaMode}
+          onWatchVideo={() => handleSelectMediaMode('video')}
           onToggleFloating={() => {
             floatingMiniPlayer.toggle({
               track: currentTrack,
@@ -2844,7 +3126,7 @@ export default function App() {
               duration,
             });
           }}
-          onTogglePlay={() => audioEngine.togglePlay()}
+          onTogglePlay={handleUnifiedTogglePlay}
           onPrev={playPrev}
           onNext={() => playNext(false)}
           onVolumeChange={(v) => {
@@ -2855,10 +3137,15 @@ export default function App() {
           onExpand={() => setFullPlayerOpen(true)}
         />
 
-        {/* Full Screen Player + Cover / Auto-Scrolling Synced Lyrics */}
+        {/* Full Screen Player + Audio/Video Mode + Cover / Auto-Scrolling Synced Lyrics */}
         <FullPlayer
           isOpen={fullPlayerOpen}
-          onClose={() => setFullPlayerOpen(false)}
+          onClose={() => {
+            if (mediaModeRef.current === 'video') {
+              handleSelectMediaMode('audio');
+            }
+            setFullPlayerOpen(false);
+          }}
           track={currentTrack}
           queue={queue}
           isPlaying={isPlaying}
@@ -2876,6 +3163,32 @@ export default function App() {
           sleepRemainingSec={sleepRemainingSec}
           autoFullScreen={settings.autoFullScreen}
           rgbCoverBackground={settings.rgbCoverBackground}
+          musicVideoModeEnabled={settings.musicVideoModeEnabled ?? true}
+          mediaMode={mediaMode}
+          videoMatch={videoMatch}
+          videoLoading={videoLoading}
+          videoInitialSeekSec={videoInitialSeekSec}
+          volume={volume}
+          videoPlayerRef={videoPlayerRef}
+          onSelectMediaMode={handleSelectMediaMode}
+          onVideoTimeUpdate={(cur, dur) => {
+            if (mediaModeRef.current !== 'video') return;
+            setCurrentTime(cur);
+            if (dur > 0) {
+              setDuration(dur);
+              syncMediaSessionPosition(cur, dur);
+            }
+          }}
+          onVideoPlayStateChange={(playing) => {
+            if (mediaModeRef.current !== 'video') return;
+            setIsPlaying(playing);
+            syncMediaSessionPlaybackState(playing, Boolean(currentTrackRef.current));
+          }}
+          onVideoEnded={() => {
+            if (mediaModeRef.current !== 'video') return;
+            playNext(false);
+          }}
+          onVideoUnavailable={handleVideoUnavailable}
           onSetSleepTimer={(mins) => {
             if (mins === null) {
               setSleepRemainingSec(null);
@@ -2886,10 +3199,10 @@ export default function App() {
               showToast(`Sleep timer set for ${mins} minutes`);
             }
           }}
-          onTogglePlay={() => audioEngine.togglePlay()}
+          onTogglePlay={handleUnifiedTogglePlay}
           onPrev={playPrev}
           onNext={() => playNext(false)}
-          onSeek={(sec) => audioEngine.seek(sec)}
+          onSeek={handleUnifiedSeek}
           onToggleShuffle={() => setShuffle((s) => !s)}
           onCycleRepeat={() =>
             setRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))

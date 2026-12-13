@@ -1,4 +1,4 @@
-import { AlbumSummary, ArtistSummary, LyricsData, LyricsLine, RegionalLanguage, StreamingQuality, Track } from '../types/music';
+import { AlbumSummary, ArtistSummary, LyricsData, LyricsLine, MusicVideoMatch, RegionalLanguage, StreamingQuality, Track } from '../types/music';
 import { ART_API_BASE_URL, LYRICS_API_BASE_URL, MUSIC_API_BASE_URL } from './constants';
 
 export function decodeHtml(input: string | undefined | null): string {
@@ -115,6 +115,18 @@ function mapSongObject(raw: any): Track | null {
   const releaseDate = raw.releaseDate ? String(raw.releaseDate).trim() : undefined;
   const rawYear = raw.year ? String(raw.year).trim() : releaseDate ? releaseDate.slice(0, 4) : undefined;
 
+  const rawVideoId =
+    raw.videoId ||
+    raw.youtubeId ||
+    raw.youtube_id ||
+    raw.more_info?.video_id ||
+    raw.more_info?.youtube_id;
+  const rawVideoUrl =
+    raw.videoUrl ||
+    raw.video_url ||
+    raw.musicVideoUrl ||
+    raw.more_info?.video_url;
+
   return {
     id: String(raw.id),
     title: decodeHtml(raw.name || raw.title || 'Untitled'),
@@ -132,6 +144,8 @@ function mapSongObject(raw: any): Track | null {
     artworkSmall: img.small,
     playCount: Number(raw.playCount || raw.play_count || 0),
     hasLyrics: Boolean(raw.hasLyrics || raw.more_info?.has_lyrics === 'true'),
+    videoId: typeof rawVideoId === 'string' && rawVideoId.trim() ? rawVideoId.trim() : undefined,
+    videoUrl: typeof rawVideoUrl === 'string' && rawVideoUrl.trim() ? rawVideoUrl.trim() : undefined,
     streamUrls: urls,
   };
 }
@@ -1072,4 +1086,105 @@ export async function fetchTrackLyrics(
   }
 
   return { synced: [], plain: [], source: 'none' };
+}
+
+const videoResolveCache = new Map<string, MusicVideoMatch>();
+
+export function extractYouTubeVideoId(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const u = new URL(trimmed);
+    const host = u.hostname.toLowerCase();
+    if (host === 'youtu.be') {
+      const seg = u.pathname.split('/').filter(Boolean)[0];
+      return seg && /^[a-zA-Z0-9_-]{11}$/.test(seg) ? seg : null;
+    }
+    if (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) {
+      const vParam = u.searchParams.get('v');
+      if (vParam && /^[a-zA-Z0-9_-]{11}$/.test(vParam)) return vParam;
+      const parts = u.pathname.split('/').filter(Boolean);
+      const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'v');
+      if (embedIdx >= 0 && parts[embedIdx + 1] && /^[a-zA-Z0-9_-]{11}$/.test(parts[embedIdx + 1])) {
+        return parts[embedIdx + 1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function resolveTrackMusicVideo(track: Track): Promise<MusicVideoMatch> {
+  if (track.isLocal) {
+    return { available: false, reason: 'Local audio files do not have an online music video.' };
+  }
+
+  const cacheKey = track.id;
+  const cached = videoResolveCache.get(cacheKey);
+  if (cached) return cached;
+
+  // 1. Direct videoId / videoUrl provided by track metadata from API
+  const directYtId = extractYouTubeVideoId(track.videoId || track.videoUrl);
+  if (directYtId) {
+    const match: MusicVideoMatch = {
+      available: true,
+      provider: 'youtube',
+      videoId: directYtId,
+      videoUrl: `https://www.youtube.com/watch?v=${directYtId}`,
+      embedUrl: `https://www.youtube.com/embed/${directYtId}`,
+      title: `${track.title} — ${track.artist}`,
+      embeddable: true,
+    };
+    videoResolveCache.set(cacheKey, match);
+    return match;
+  }
+
+  if (track.videoUrl && /^https:\/\/.+\.(mp4|webm|m3u8)(\?.*)?$/i.test(track.videoUrl)) {
+    const match: MusicVideoMatch = {
+      available: true,
+      provider: 'direct',
+      videoUrl: track.videoUrl,
+      title: `${track.title} — ${track.artist}`,
+      embeddable: true,
+    };
+    videoResolveCache.set(cacheKey, match);
+    return match;
+  }
+
+  // 2. Resolve via backend /api/music-video (checks dreamly5api detail + verified embeddable YouTube match)
+  const cleanTitle = cleanLyricsQueryTitle(track.title) || decodeHtml(track.title);
+  const primaryArtist = extractLyricsArtists(track.artist, track.albumArtist)[0] || '';
+  const params = new URLSearchParams({
+    songId: track.id,
+    title: cleanTitle,
+    artist: primaryArtist,
+  });
+  if (track.duration > 0) {
+    params.set('duration', String(Math.round(track.duration)));
+  }
+  if (track.language) {
+    params.set('language', track.language);
+  }
+
+  try {
+    const res = await fetch(`/api/music-video?${params.toString()}`);
+    if (!res.ok) {
+      return { available: false, reason: 'Music video lookup is temporarily unavailable.' };
+    }
+    const json = (await res.json()) as MusicVideoMatch;
+    if (json && json.available) {
+      videoResolveCache.set(cacheKey, json);
+      return json;
+    }
+    const unavailable: MusicVideoMatch = {
+      available: false,
+      reason: json?.reason || 'Official music video unavailable for this track.',
+    };
+    videoResolveCache.set(cacheKey, unavailable);
+    return unavailable;
+  } catch {
+    return { available: false, reason: 'Could not reach the music video service.' };
+  }
 }

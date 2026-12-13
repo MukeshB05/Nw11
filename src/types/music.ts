@@ -54,6 +54,21 @@ export interface DownloadQualityOption {
   ext: 'flac' | 'm4a' | 'mp3';
 }
 
+export type PlayerMediaMode = 'audio' | 'video';
+
+export interface MusicVideoMatch {
+  available: boolean;
+  provider?: 'youtube' | 'direct';
+  videoId?: string;
+  videoUrl?: string;
+  embedUrl?: string;
+  title?: string;
+  channel?: string;
+  durationSec?: number;
+  embeddable?: boolean;
+  reason?: string;
+}
+
 export interface Track {
   id: string;
   title: string;
@@ -71,6 +86,8 @@ export interface Track {
   artworkSmall?: string;
   playCount?: number;
   hasLyrics?: boolean;
+  videoId?: string;
+  videoUrl?: string;
   isLocal?: boolean;
   localFormat?: string;
   streamUrls: {
@@ -175,6 +192,7 @@ export interface UserSettings {
   spatialAudioEnabled: boolean;
   gaplessEnabled: boolean;
   splashMusicEnabled?: boolean;
+  musicVideoModeEnabled?: boolean;
 }
 
 export interface AppNotification {

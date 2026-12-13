@@ -70,7 +70,7 @@ service cloud.firestore {
           'streamingQuality', 'downloadQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
           'eqPreset', 'eqBands', 'notificationsEnabled', 'autoFullScreen', 'rgbCoverBackground',
           'dolbyEnabled', 'dolbyAtmosEnabled', 'spatialAudioEnabled', 'gaplessEnabled',
-          'createdAt', 'updatedAt'
+          'musicVideoModeEnabled', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -92,6 +92,7 @@ service cloud.firestore {
         && (!('dolbyAtmosEnabled' in data) || data.dolbyAtmosEnabled is bool)
         && (!('spatialAudioEnabled' in data) || data.spatialAudioEnabled is bool)
         && (!('gaplessEnabled' in data) || data.gaplessEnabled is bool)
+        && (!('musicVideoModeEnabled' in data) || data.musicVideoModeEnabled is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -150,7 +151,7 @@ service cloud.firestore {
           'streamingQuality', 'downloadQuality', 'crossfadeSeconds', 'interfaceLanguage', 'musicLanguages',
           'eqPreset', 'eqBands', 'notificationsEnabled', 'autoFullScreen', 'rgbCoverBackground',
           'dolbyEnabled', 'dolbyAtmosEnabled', 'spatialAudioEnabled', 'gaplessEnabled',
-          'updatedAt'
+          'musicVideoModeEnabled', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
 

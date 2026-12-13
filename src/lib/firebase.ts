@@ -344,6 +344,10 @@ function mapCloudDocToSettings(data: Record<string, unknown>, fallback: UserSett
         : fallback.spatialAudioEnabled,
     gaplessEnabled:
       typeof data.gaplessEnabled === 'boolean' ? data.gaplessEnabled : fallback.gaplessEnabled,
+    musicVideoModeEnabled:
+      typeof data.musicVideoModeEnabled === 'boolean'
+        ? data.musicVideoModeEnabled
+        : (fallback.musicVideoModeEnabled ?? true),
   };
 }
 
@@ -380,6 +384,7 @@ export async function ensureUserProfile(user: User, localSettings: UserSettings)
         dolbyAtmosEnabled: Boolean(localSettings.dolbyAtmosEnabled),
         spatialAudioEnabled: Boolean(localSettings.spatialAudioEnabled),
         gaplessEnabled: Boolean(localSettings.gaplessEnabled),
+        musicVideoModeEnabled: localSettings.musicVideoModeEnabled ?? true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -437,6 +442,7 @@ export async function saveCloudSettings(uid: string, settings: UserSettings): Pr
       dolbyAtmosEnabled: Boolean(settings.dolbyAtmosEnabled),
       spatialAudioEnabled: Boolean(settings.spatialAudioEnabled),
       gaplessEnabled: Boolean(settings.gaplessEnabled),
+      musicVideoModeEnabled: settings.musicVideoModeEnabled ?? true,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

@@ -25,6 +25,7 @@
         "dolbyAtmosEnabled": { "type": "boolean" },
         "spatialAudioEnabled": { "type": "boolean" },
         "gaplessEnabled": { "type": "boolean" },
+        "musicVideoModeEnabled": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

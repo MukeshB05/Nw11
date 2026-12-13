@@ -223,4 +223,5 @@ export const DEFAULT_SETTINGS: UserSettings = {
   spatialAudioEnabled: false,
   gaplessEnabled: true,
   splashMusicEnabled: true,
+  musicVideoModeEnabled: true,
 };
