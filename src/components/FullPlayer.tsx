@@ -20,6 +20,7 @@ import {
   Plus,
   Film,
   Music,
+  ShieldCheck,
 } from 'lucide-react';
 import { LyricsData, MusicVideoMatch, PlayerMediaMode, Track, VideoQuality } from '../types/music';
 import { audioEngine, formatTime } from '../lib/audioEngine';
@@ -46,6 +47,8 @@ interface FullPlayerProps {
   isOffline: boolean;
   isDownloading: boolean;
   sleepRemainingSec: number | null;
+  wakeLockStatus: 'Active' | 'Inactive';
+  onWakeLockStatusChange: (status: 'Active' | 'Inactive') => void;
   autoFullScreen: boolean;
   rgbCoverBackground: boolean;
   musicVideoModeEnabled: boolean;
@@ -98,6 +101,8 @@ export function FullPlayer({
   isOffline,
   isDownloading,
   sleepRemainingSec,
+  wakeLockStatus,
+  onWakeLockStatusChange,
   autoFullScreen,
   rgbCoverBackground,
   musicVideoModeEnabled,
@@ -149,6 +154,98 @@ export function FullPlayer({
   const activePlainRef = useRef<HTMLParagraphElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const ownsWakeLockRef = useRef(false);
+
+  const isVideoViewActive =
+    musicVideoModeEnabled && mediaMode === 'video' && Boolean(track && !track.isLocal);
+  const shouldKeepScreenAwake =
+    isOpen && isPlaying && (isVideoViewActive || viewMode === 'lyrics');
+
+  // Automatic Screen Wake Lock during Music Video playback & Lyrics scrolling;
+  // automatically releases when shifting back to Audio mode, pausing, or minimizing.
+  useEffect(() => {
+    let mounted = true;
+
+    const releaseOwnedWakeLock = async () => {
+      if (wakeLockRef.current) {
+        try {
+          await wakeLockRef.current.release();
+        } catch {
+          // ignore release errors
+        }
+        wakeLockRef.current = null;
+      }
+      if (ownsWakeLockRef.current) {
+        ownsWakeLockRef.current = false;
+        onWakeLockStatusChange('Inactive');
+      }
+    };
+
+    const requestPlayerWakeLock = async () => {
+      if (!shouldKeepScreenAwake) {
+        await releaseOwnedWakeLock();
+        return;
+      }
+      if (wakeLockRef.current) {
+        ownsWakeLockRef.current = true;
+        onWakeLockStatusChange('Active');
+        return;
+      }
+      try {
+        if (
+          typeof navigator !== 'undefined' &&
+          'wakeLock' in navigator &&
+          document.visibilityState === 'visible'
+        ) {
+          const sentinel = await navigator.wakeLock.request('screen');
+          if (!mounted || !shouldKeepScreenAwake) {
+            await sentinel.release().catch(() => {});
+            return;
+          }
+          wakeLockRef.current = sentinel;
+          ownsWakeLockRef.current = true;
+          onWakeLockStatusChange('Active');
+          sentinel.addEventListener('release', () => {
+            if (wakeLockRef.current === sentinel) {
+              wakeLockRef.current = null;
+            }
+            if (mounted && ownsWakeLockRef.current) {
+              ownsWakeLockRef.current = false;
+              onWakeLockStatusChange('Inactive');
+            }
+          });
+        }
+      } catch {
+        if (mounted && ownsWakeLockRef.current) {
+          ownsWakeLockRef.current = false;
+          onWakeLockStatusChange('Inactive');
+        }
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && shouldKeepScreenAwake && mounted) {
+        requestPlayerWakeLock();
+      }
+    };
+
+    requestPlayerWakeLock();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      mounted = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (wakeLockRef.current) {
+        wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+      if (ownsWakeLockRef.current) {
+        ownsWakeLockRef.current = false;
+        onWakeLockStatusChange('Inactive');
+      }
+    };
+  }, [shouldKeepScreenAwake, onWakeLockStatusChange]);
 
   // Extract dynamic RGB colors from current track cover artwork when enabled
   useEffect(() => {
@@ -508,6 +605,18 @@ export function FullPlayer({
 
         {/* Right Header Utilities */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <span
+            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-mono-tabular border whitespace-nowrap ${
+              wakeLockStatus === 'Active'
+                ? 'border-[var(--accent-hex)]/40 bg-white/[0.06] text-[var(--accent-hex)]'
+                : 'border-white/[0.08] bg-white/[0.03] text-zinc-400'
+            }`}
+            title={`Screen Wake Lock: ${wakeLockStatus}`}
+          >
+            <ShieldCheck size={13} />
+            <span>Wake Lock: {wakeLockStatus}</span>
+          </span>
+
           <div className="relative">
             <button
               type="button"
@@ -711,12 +820,23 @@ export function FullPlayer({
                 {track.artist}
                 {videoMatch?.available && videoMatch.channel ? ` · ${videoMatch.channel}` : ''}
               </p>
-              <p className="text-[11px] sm:text-xs text-zinc-500 truncate">
-                {videoMatch?.available
-                  ? `Official Music Video${videoMatch.title ? ` · ${videoMatch.title}` : ''}`
-                  : videoLoading
-                  ? 'Matching Official Music Video...'
-                  : 'Audio Fallback Ready'}
+              <p className="text-[11px] sm:text-xs text-zinc-500 truncate flex items-center justify-center gap-2">
+                <span>
+                  {videoMatch?.available
+                    ? `Official Music Video${videoMatch.title ? ` · ${videoMatch.title}` : ''}`
+                    : videoLoading
+                    ? 'Matching Official Music Video...'
+                    : 'Audio Fallback Ready'}
+                </span>
+                <span className="md:hidden inline-flex items-center gap-1 font-mono-tabular">
+                  <ShieldCheck
+                    size={11}
+                    className={wakeLockStatus === 'Active' ? 'text-[var(--accent-hex)]' : 'text-zinc-500'}
+                  />
+                  <span className={wakeLockStatus === 'Active' ? 'text-[var(--accent-hex)]' : 'text-zinc-500'}>
+                    {wakeLockStatus}
+                  </span>
+                </span>
               </p>
             </div>
 
@@ -813,6 +933,13 @@ export function FullPlayer({
                   repeatMode !== 'off' ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                 }`}
                 aria-label={`Repeat mode: ${repeatMode}`}
+                title={
+                  repeatMode === 'one'
+                    ? 'Repeat: Current Song'
+                    : repeatMode === 'all'
+                    ? 'Repeat: All Songs'
+                    : 'Repeat: Off'
+                }
               >
                 <Repeat size={18} />
                 {repeatMode === 'one' && (
@@ -848,12 +975,23 @@ export function FullPlayer({
                 {track.title}
               </h2>
               <p className="text-sm text-zinc-300 truncate">{track.artist}</p>
-              <p className="text-xs text-zinc-500 truncate">
-                {track.album || 'Single'}
-                {track.language && ` · ${track.language.charAt(0).toUpperCase() + track.language.slice(1)}`}
-                {track.year && ` · ${track.year}`}
-                {` · ${qualityLabel}`}
-                {crossfadeSeconds > 0 && ` · Crossfade ${crossfadeSeconds}s`}
+              <p className="text-xs text-zinc-500 truncate flex items-center justify-center gap-1.5">
+                <span className="truncate">
+                  {track.album || 'Single'}
+                  {track.language && ` · ${track.language.charAt(0).toUpperCase() + track.language.slice(1)}`}
+                  {track.year && ` · ${track.year}`}
+                  {` · ${qualityLabel}`}
+                  {crossfadeSeconds > 0 && ` · Crossfade ${crossfadeSeconds}s`}
+                </span>
+                <span className="md:hidden inline-flex items-center gap-1 font-mono-tabular shrink-0 text-zinc-500">
+                  <ShieldCheck
+                    size={11}
+                    className={wakeLockStatus === 'Active' ? 'text-[var(--accent-hex)]' : 'text-zinc-500'}
+                  />
+                  <span className={wakeLockStatus === 'Active' ? 'text-[var(--accent-hex)]' : 'text-zinc-500'}>
+                    {wakeLockStatus}
+                  </span>
+                </span>
               </p>
             </div>
 
@@ -939,6 +1077,13 @@ export function FullPlayer({
                   repeatMode !== 'off' ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                 }`}
                 aria-label={`Repeat mode: ${repeatMode}`}
+                title={
+                  repeatMode === 'one'
+                    ? 'Repeat: Current Song'
+                    : repeatMode === 'all'
+                    ? 'Repeat: All Songs'
+                    : 'Repeat: Off'
+                }
               >
                 <Repeat size={19} />
                 {repeatMode === 'one' && (
@@ -982,6 +1127,15 @@ export function FullPlayer({
                               : lyrics.instrumental
                               ? 'Instrumental'
                               : 'No Lyrics'}
+                          </span>
+                          <span className="md:hidden inline-flex items-center gap-1 ml-1.5 font-mono-tabular">
+                            <ShieldCheck
+                              size={11}
+                              className={wakeLockStatus === 'Active' ? 'text-[var(--accent-hex)]' : 'text-zinc-500'}
+                            />
+                            <span className={wakeLockStatus === 'Active' ? 'text-[var(--accent-hex)]' : 'text-zinc-500'}>
+                              {wakeLockStatus}
+                            </span>
                           </span>
                         </>
                       )}
@@ -1328,6 +1482,13 @@ export function FullPlayer({
                     repeatMode !== 'off' ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                   }`}
                   aria-label={`Repeat mode: ${repeatMode}`}
+                  title={
+                    repeatMode === 'one'
+                      ? 'Repeat: Current Song'
+                      : repeatMode === 'all'
+                      ? 'Repeat: All Songs'
+                      : 'Repeat: Off'
+                  }
                 >
                   <Repeat size={17} />
                   {repeatMode === 'one' && (

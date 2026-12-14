@@ -909,21 +909,17 @@ export default function App() {
     [user, showToast, loadLyricsForTrack, loadVideoForTrack]
   );
 
+  useEffect(() => {
+    audioEngine.setRepeatOne(repeatMode === 'one');
+  }, [repeatMode]);
+
   const playNext = useCallback(
     (withCrossfade = false) => {
       const q = queueRef.current;
       const cur = currentTrackRef.current;
-      if (q.length === 0) return;
-
-      if (repeatModeRef.current === 'one' && cur && !withCrossfade) {
-        if (mediaModeRef.current === 'video') {
-          videoPlayerRef.current?.seek(0);
-          videoPlayerRef.current?.setPlaying(true);
-          setCurrentTime(0);
-          setIsPlaying(true);
-        } else {
-          audioEngine.seek(0);
-          audioEngine.togglePlay(true);
+      if (q.length === 0) {
+        if ((repeatModeRef.current === 'all' || repeatModeRef.current === 'one') && cur) {
+          playTrack(cur, [cur], withCrossfade);
         }
         return;
       }
@@ -936,7 +932,7 @@ export default function App() {
           nextIdx = Math.floor(Math.random() * q.length);
         } while (nextIdx === curIdx);
       } else if (nextIdx >= q.length) {
-        if (repeatModeRef.current === 'all') {
+        if (repeatModeRef.current === 'all' || repeatModeRef.current === 'one') {
           nextIdx = 0;
         } else {
           setIsPlaying(false);
@@ -947,6 +943,36 @@ export default function App() {
       playTrack(q[nextIdx], undefined, withCrossfade);
     },
     [playTrack]
+  );
+
+  const handleTrackEnded = useCallback(
+    async (withCrossfade = false) => {
+      const cur = currentTrackRef.current;
+      if (repeatModeRef.current === 'one' && cur) {
+        if (mediaModeRef.current === 'video') {
+          videoPlayerRef.current?.seek(0);
+          videoPlayerRef.current?.setPlaying(true);
+          setCurrentTime(0);
+          setIsPlaying(true);
+          syncMediaSessionPosition(0, cur.duration || 0, true);
+        } else {
+          const restarted = await audioEngine.restartCurrentTrack();
+          setCurrentTime(0);
+          if (restarted) {
+            setIsPlaying(true);
+            const pos = audioEngine.getPosition();
+            if (pos.duration > 0) {
+              syncMediaSessionPosition(0, pos.duration, true);
+            }
+          } else {
+            playTrack(cur, undefined, false);
+          }
+        }
+        return;
+      }
+      playNext(withCrossfade);
+    },
+    [playNext, playTrack]
   );
 
   const playPrev = useCallback(() => {
@@ -1037,11 +1063,11 @@ export default function App() {
       },
       onEnded: () => {
         if (mediaModeRef.current === 'video') return;
-        playNext(false);
+        handleTrackEnded(false);
       },
       onCrossfadeTrigger: () => {
         if (mediaModeRef.current === 'video') return;
-        playNext(true);
+        handleTrackEnded(true);
       },
       onPlayStateChange: (playing) => {
         if (mediaModeRef.current === 'video') return;
@@ -1057,7 +1083,7 @@ export default function App() {
         showToast(msg);
       },
     });
-  }, [playNext, showToast]);
+  }, [handleTrackEnded, showToast]);
 
   // Sync OS Notification / Lock-Screen / Tab Media Session Metadata & State
   useEffect(() => {
@@ -1571,7 +1597,7 @@ export default function App() {
           userDisplayName={user?.displayName}
           userPhotoUrl={user?.photoURL}
           offlineCount={offlineRecords.length}
-          wakeLockActive={wakeLockStatus === 'Active'}
+          wakeLockActive={activeSection === 'live-tv' && wakeLockStatus === 'Active'}
           dolbyEnabled={settings.dolbyEnabled}
           dolbyAtmosEnabled={settings.dolbyAtmosEnabled}
           spatialAudioEnabled={settings.spatialAudioEnabled}
@@ -3161,6 +3187,8 @@ export default function App() {
           isOffline={currentTrack ? offlineIds.has(currentTrack.id) : false}
           isDownloading={currentTrack ? downloadingIds.has(currentTrack.id) : false}
           sleepRemainingSec={sleepRemainingSec}
+          wakeLockStatus={wakeLockStatus}
+          onWakeLockStatusChange={setWakeLockStatus}
           autoFullScreen={settings.autoFullScreen}
           rgbCoverBackground={settings.rgbCoverBackground}
           musicVideoModeEnabled={settings.musicVideoModeEnabled ?? true}
@@ -3191,7 +3219,7 @@ export default function App() {
           }}
           onVideoEnded={() => {
             if (mediaModeRef.current !== 'video') return;
-            playNext(false);
+            handleTrackEnded(false);
           }}
           onVideoUnavailable={handleVideoUnavailable}
           onSetSleepTimer={(mins) => {
@@ -3210,7 +3238,17 @@ export default function App() {
           onSeek={handleUnifiedSeek}
           onToggleShuffle={() => setShuffle((s) => !s)}
           onCycleRepeat={() =>
-            setRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
+            setRepeatMode((r) => {
+              const next = r === 'off' ? 'all' : r === 'all' ? 'one' : 'off';
+              showToast(
+                next === 'all'
+                  ? 'Repeat: All Songs'
+                  : next === 'one'
+                  ? 'Repeat: Current Song (1)'
+                  : 'Repeat: Off'
+              );
+              return next;
+            })
           }
           onToggleLike={handleToggleLike}
           onAddToPlaylist={(tr) => setPickerTrack(tr)}

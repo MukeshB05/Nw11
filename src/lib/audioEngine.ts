@@ -121,6 +121,7 @@ class StudioAudioEngine {
   private crossfadeTriggered = false;
   private gaplessEnabled = true;
   private gaplessTriggered = false;
+  private repeatOne = false;
   private preloadedDeckKey: DeckKey | null = null;
   private preloadedUrl: string | null = null;
   private switchingDecks = false;
@@ -261,7 +262,7 @@ class StudioAudioEngine {
       this.callbacks?.onTimeUpdate(cur, dur);
 
       const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-      const allowCrossfade = !isHidden && this.crossfadeSeconds > 0;
+      const allowCrossfade = !isHidden && !this.repeatOne && this.crossfadeSeconds > 0;
 
       if (
         allowCrossfade &&
@@ -1285,6 +1286,7 @@ class StudioAudioEngine {
       const clamped = Math.max(0, Math.min(dur, seconds));
       deck.currentTime = clamped;
       this.gaplessTriggered = false;
+      this.crossfadeTriggered = false;
       return { position: clamped, duration: dur };
     }
     return { position: 0, duration: 0 };
@@ -1295,6 +1297,27 @@ class StudioAudioEngine {
     const dur = Number.isFinite(deck.duration) ? deck.duration : 0;
     const cur = deck.currentTime || 0;
     return this.seek(cur + deltaSeconds);
+  }
+
+  public async restartCurrentTrack(): Promise<boolean> {
+    const deck = this.getDeck(this.activeDeckKey);
+    if (!deck.src) return false;
+    this.crossfadeTriggered = false;
+    this.gaplessTriggered = false;
+    this.clearStallWatchdog();
+    this.clearNativeCrossfadeTimer();
+    this.desiredPlaying = true;
+    try {
+      deck.currentTime = 0;
+      if (this.isDspDeckKey(this.activeDeckKey) && this.ctx && this.ctx.state !== 'running') {
+        this.ctx.resume().catch(() => {});
+      }
+      await deck.play();
+      this.applyVolumeToOutputs();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public preparePausedUrl(url: string): void {
@@ -1373,6 +1396,10 @@ class StudioAudioEngine {
 
   public setCrossfadeSeconds(sec: number) {
     this.crossfadeSeconds = Math.max(0, Math.min(12, sec));
+  }
+
+  public setRepeatOne(enabled: boolean) {
+    this.repeatOne = Boolean(enabled);
   }
 
   public setDolbyEnabled(enabled: boolean) {
