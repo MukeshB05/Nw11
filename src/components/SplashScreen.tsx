@@ -89,7 +89,7 @@ export function SplashScreen({
   const [adminPhotoError, setAdminPhotoError] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [audioStatus, setAudioStatus] = useState<'playing' | 'blocked' | 'muted'>(
-    musicEnabled ? 'blocked' : 'muted'
+    musicEnabled ? 'playing' : 'muted'
   );
   const [barLevels, setBarLevels] = useState<number[]>(() => Array(BAR_COUNT).fill(0.22));
 
@@ -204,9 +204,14 @@ export function SplashScreen({
     splashAudio.setOnEnded(null);
 
     let active = true;
+    let audioUnlocked = false;
+    let unlocking = false;
     const initialEnabled = musicEnabledRef.current;
+    setAudioStatus(initialEnabled ? 'playing' : 'muted');
+
     splashAudio.start(!initialEnabled).then((status) => {
       if (!active) return;
+      audioUnlocked = status === 'playing';
       setAudioStatus(status);
     });
 
@@ -228,29 +233,52 @@ export function SplashScreen({
       finishOnce();
     }, AUTO_CLOSE_MS);
 
-    const handleGestureUnlock = async (e: PointerEvent) => {
-      const target = e.target as HTMLElement | null;
+    const attemptGestureUnlock = async (target: HTMLElement | null) => {
       if (target?.closest('[data-splash-control="true"]')) return;
-      if (!musicEnabledRef.current || finishedRef.current || closingStartedRef.current) return;
-      const started = await splashAudio.unlockAndPlay();
-      if (started && active) {
-        setAudioStatus('playing');
+      if (
+        audioUnlocked ||
+        unlocking ||
+        !musicEnabledRef.current ||
+        finishedRef.current ||
+        closingStartedRef.current
+      ) {
+        return;
       }
+      unlocking = true;
+      try {
+        const started = await splashAudio.unlockAndPlay();
+        if (started && active) {
+          audioUnlocked = true;
+          setAudioStatus('playing');
+        }
+      } finally {
+        unlocking = false;
+      }
+    };
+
+    const handlePointerOrTouch = (e: Event) => {
+      void attemptGestureUnlock(e.target as HTMLElement | null);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         handleSkip();
+        return;
       }
+      void attemptGestureUnlock(e.target as HTMLElement | null);
     };
 
-    window.addEventListener('pointerdown', handleGestureUnlock, { capture: true });
+    window.addEventListener('pointerdown', handlePointerOrTouch, { capture: true, passive: true });
+    window.addEventListener('touchstart', handlePointerOrTouch, { capture: true, passive: true });
+    window.addEventListener('click', handlePointerOrTouch, { capture: true });
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       active = false;
-      window.removeEventListener('pointerdown', handleGestureUnlock, { capture: true });
+      window.removeEventListener('pointerdown', handlePointerOrTouch, { capture: true });
+      window.removeEventListener('touchstart', handlePointerOrTouch, { capture: true });
+      window.removeEventListener('click', handlePointerOrTouch, { capture: true });
       window.removeEventListener('keydown', handleKeyDown);
       clearAllTimers();
       splashAudio.setOnEnded(null);
