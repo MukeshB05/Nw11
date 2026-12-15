@@ -156,6 +156,7 @@ export default function App() {
   const [settings, setSettings] = useState<UserSettings>(() => ({
     ...DEFAULT_SETTINGS,
     ...readLocalJson<Partial<UserSettings>>(STORAGE_KEYS.settings, DEFAULT_SETTINGS),
+    splashMusicEnabled: true,
   }));
 
   // User Library State
@@ -254,6 +255,13 @@ export default function App() {
     audioEngine.setVolume(volume);
     localStorage.setItem('dreamly5_volume_v3', String(volume));
   }, [volume]);
+
+  // Whenever a song/video is playing in the music player, ensure splash intro music stays off
+  useEffect(() => {
+    if (isPlaying) {
+      splashAudio.stop(true);
+    }
+  }, [isPlaying]);
 
   // Music Video Mode State
   const [mediaMode, setMediaMode] = useState<PlayerMediaMode>('audio');
@@ -390,7 +398,9 @@ export default function App() {
         setSyncStatus('Syncing library...');
         try {
           const syncedSettings = await ensureUserProfile(firebaseUser, settingsRef.current);
-          if (syncedSettings) setSettings(syncedSettings);
+          if (syncedSettings) {
+            setSettings({ ...syncedSettings, splashMusicEnabled: true });
+          }
           await mergeLocalLibraryToCloud(
             firebaseUser.uid,
             favoritesRef.current,
@@ -412,8 +422,14 @@ export default function App() {
   useEffect(() => {
     if (!authReady || !user) return;
     const onSyncErr = () => setSyncStatus('Sync check error');
+    let isFirstCloudSettings = true;
     const unsubSettings = subscribeCloudSettings(user.uid, settingsRef, (cloudSettings) => {
-      setSettings(cloudSettings);
+      if (isFirstCloudSettings) {
+        isFirstCloudSettings = false;
+        setSettings({ ...cloudSettings, splashMusicEnabled: true });
+      } else {
+        setSettings(cloudSettings);
+      }
     });
     const unsubFav = subscribeFavorites(user.uid, (items) => setFavorites(items), onSyncErr);
     const unsubRec = subscribeRecentlyPlayed(user.uid, (items) => setRecentlyPlayed(items), onSyncErr);
@@ -796,8 +812,11 @@ export default function App() {
   );
 
   const handleUnifiedTogglePlay = useCallback(() => {
+    const next = !isPlayingRef.current;
+    if (next) {
+      splashAudio.stop(true);
+    }
     if (mediaModeRef.current === 'video') {
-      const next = !isPlayingRef.current;
       setIsPlaying(next);
       videoPlayerRef.current?.setPlaying(next);
     } else {
@@ -3110,11 +3129,6 @@ export default function App() {
                   );
                 }}
                 onPreviewSplash={() => {
-                  audioEngine.togglePlay(false);
-                  if (mediaModeRef.current === 'video') {
-                    videoPlayerRef.current?.setPlaying(false);
-                    setIsPlaying(false);
-                  }
                   setShowSplash(true);
                 }}
               />
@@ -3126,6 +3140,7 @@ export default function App() {
         <SplashScreen
           isOpen={showSplash}
           musicEnabled={settings.splashMusicEnabled ?? true}
+          isSongPlaying={isPlaying}
           onToggleMusicEnabled={(enabled) => handleUpdateSettings({ splashMusicEnabled: enabled })}
           onFinish={() => setShowSplash(false)}
         />

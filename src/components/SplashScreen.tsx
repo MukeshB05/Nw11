@@ -6,6 +6,7 @@ import { splashAudio } from '../lib/splashAudio';
 interface SplashScreenProps {
   isOpen: boolean;
   musicEnabled: boolean;
+  isSongPlaying?: boolean;
   onToggleMusicEnabled: (enabled: boolean) => void;
   onFinish: () => void;
 }
@@ -78,6 +79,7 @@ const DIAMOND_PARTICLES: DiamondParticle[] = [
 export function SplashScreen({
   isOpen,
   musicEnabled,
+  isSongPlaying = false,
   onToggleMusicEnabled,
   onFinish,
 }: SplashScreenProps) {
@@ -88,8 +90,8 @@ export function SplashScreen({
   const [markError, setMarkError] = useState(false);
   const [adminPhotoError, setAdminPhotoError] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
-  const [audioStatus, setAudioStatus] = useState<'playing' | 'blocked' | 'muted'>(
-    musicEnabled ? 'playing' : 'muted'
+  const [audioStatus, setAudioStatus] = useState<'playing' | 'muted'>(
+    musicEnabled && !isSongPlaying ? 'playing' : 'muted'
   );
   const [barLevels, setBarLevels] = useState<number[]>(() => Array(BAR_COUNT).fill(0.22));
 
@@ -100,12 +102,21 @@ export function SplashScreen({
   const finishedRef = useRef(false);
   const closingStartedRef = useRef(false);
   const musicEnabledRef = useRef(musicEnabled);
+  const isSongPlayingRef = useRef(isSongPlaying);
   const onFinishRef = useRef(onFinish);
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
 
   useEffect(() => {
     musicEnabledRef.current = musicEnabled;
   }, [musicEnabled]);
+
+  useEffect(() => {
+    isSongPlayingRef.current = isSongPlaying;
+    if (isSongPlaying && isOpen) {
+      splashAudio.stop(true);
+      setAudioStatus('muted');
+    }
+  }, [isSongPlaying, isOpen]);
 
   useEffect(() => {
     onFinishRef.current = onFinish;
@@ -206,13 +217,19 @@ export function SplashScreen({
     let active = true;
     let audioUnlocked = false;
     let unlocking = false;
-    const initialEnabled = musicEnabledRef.current;
-    setAudioStatus(initialEnabled ? 'playing' : 'muted');
+    const shouldPlayIntro = musicEnabledRef.current && !isSongPlayingRef.current;
+    setAudioStatus(shouldPlayIntro ? 'playing' : 'muted');
 
-    splashAudio.start(!initialEnabled).then((status) => {
+    splashAudio.start(!shouldPlayIntro).then((status) => {
       if (!active) return;
+      if (isSongPlayingRef.current || !musicEnabledRef.current) {
+        audioUnlocked = false;
+        setAudioStatus('muted');
+        return;
+      }
       audioUnlocked = status === 'playing';
-      setAudioStatus(status);
+      // Keep UI indicator showing ON unless user explicitly mutes or a song is playing
+      setAudioStatus('playing');
     });
 
     phaseTimerRef.current = window.setTimeout(() => {
@@ -239,6 +256,7 @@ export function SplashScreen({
         audioUnlocked ||
         unlocking ||
         !musicEnabledRef.current ||
+        isSongPlayingRef.current ||
         finishedRef.current ||
         closingStartedRef.current
       ) {
@@ -247,7 +265,7 @@ export function SplashScreen({
       unlocking = true;
       try {
         const started = await splashAudio.unlockAndPlay();
-        if (started && active) {
+        if (started && active && !isSongPlayingRef.current) {
           audioUnlocked = true;
           setAudioStatus('playing');
         }
@@ -271,6 +289,8 @@ export function SplashScreen({
 
     window.addEventListener('pointerdown', handlePointerOrTouch, { capture: true, passive: true });
     window.addEventListener('touchstart', handlePointerOrTouch, { capture: true, passive: true });
+    window.addEventListener('touchend', handlePointerOrTouch, { capture: true, passive: true });
+    window.addEventListener('mousedown', handlePointerOrTouch, { capture: true, passive: true });
     window.addEventListener('click', handlePointerOrTouch, { capture: true });
     window.addEventListener('keydown', handleKeyDown);
 
@@ -278,6 +298,8 @@ export function SplashScreen({
       active = false;
       window.removeEventListener('pointerdown', handlePointerOrTouch, { capture: true });
       window.removeEventListener('touchstart', handlePointerOrTouch, { capture: true });
+      window.removeEventListener('touchend', handlePointerOrTouch, { capture: true });
+      window.removeEventListener('mousedown', handlePointerOrTouch, { capture: true });
       window.removeEventListener('click', handlePointerOrTouch, { capture: true });
       window.removeEventListener('keydown', handleKeyDown);
       clearAllTimers();
@@ -320,14 +342,19 @@ export function SplashScreen({
 
   const handleToggleSound = async (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isSongPlayingRef.current) {
+      await splashAudio.setMuted(true);
+      setAudioStatus('muted');
+      return;
+    }
     if (audioStatus === 'playing') {
       await splashAudio.setMuted(true);
       setAudioStatus('muted');
       onToggleMusicEnabled(false);
     } else {
       onToggleMusicEnabled(true);
-      const ok = await splashAudio.unlockAndPlay();
-      setAudioStatus(ok ? 'playing' : 'blocked');
+      await splashAudio.unlockAndPlay();
+      setAudioStatus('playing');
     }
   };
 
@@ -456,25 +483,20 @@ export function SplashScreen({
           data-splash-control="true"
           onClick={handleToggleSound}
           aria-label={
-            audioStatus === 'playing'
+            audioStatus === 'playing' && !isSongPlaying
               ? 'Mute intro soundtrack'
               : 'Play intro soundtrack'
           }
           className={`min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
-            audioStatus === 'playing'
+            audioStatus === 'playing' && !isSongPlaying
               ? 'border-cyan-400/50 bg-white/[0.08] text-white'
               : 'border-white/[0.15] bg-white/[0.05] text-zinc-200 hover:text-white hover:bg-white/[0.1]'
           }`}
         >
-          {audioStatus === 'playing' ? (
+          {audioStatus === 'playing' && !isSongPlaying ? (
             <>
               <Volume2 size={15} className="text-cyan-300 shrink-0" />
               <span>Intro Music: On</span>
-            </>
-          ) : audioStatus === 'blocked' ? (
-            <>
-              <Volume2 size={15} className="text-purple-300 shrink-0" />
-              <span>Tap for Intro Music</span>
             </>
           ) : (
             <>

@@ -143,7 +143,7 @@ class SplashAudioEngine {
     try {
       audio.muted = false;
       audio.volume = webAudioAttached ? 1 : 0.88;
-      if (audio.currentTime > 0 && audio.paused) {
+      if (audio.ended) {
         audio.currentTime = 0;
       }
       await audio.play();
@@ -162,7 +162,7 @@ class SplashAudioEngine {
           audio.volume = webAudioAttached ? 1 : 0.88;
           await audio.play();
         } catch {
-          // Ignore muted autoplay failure; unlockAndPlay will call play() on first gesture
+          // Ignore muted autoplay failure; unlockAndPlay will call play() synchronously on first gesture
         }
         this.running = false;
         return 'blocked';
@@ -181,20 +181,29 @@ class SplashAudioEngine {
     if (!audio) return false;
 
     try {
-      if (ctx && ctx.state === 'suspended') {
-        await ctx.resume().catch(() => {});
-      }
-      const webAudioAttached = this.attachWebAudioIfRunning();
+      // Trigger play() and resume() synchronously within the same user-gesture tick
+      // so mobile WebViews (Facebook, Instagram, iOS Safari) and desktop browsers do not lose activation.
+      const resumePromise = ctx && ctx.state === 'suspended' ? ctx.resume().catch(() => {}) : Promise.resolve();
+      const webAudioAttached = Boolean(this.mediaSource);
       audio.muted = false;
       audio.volume = webAudioAttached ? 1 : 0.88;
-      if (audio.paused) {
-        await audio.play();
+      if (audio.ended) {
+        audio.currentTime = 0;
       }
+      const playPromise = audio.paused ? audio.play() : Promise.resolve();
+      await Promise.all([resumePromise, playPromise]);
+
       if (this.stopped) return false;
-      this.running = true;
-      if (webAudioAttached) {
+      if (!this.mediaSource && ctx && ctx.state === 'running') {
+        const attached = this.attachWebAudioIfRunning();
+        if (attached) {
+          this.fadeGainTo(0.88, 0.35);
+        }
+      } else if (this.mediaSource) {
         this.fadeGainTo(0.88, 0.35);
       }
+
+      this.running = true;
       return true;
     } catch {
       this.running = false;
