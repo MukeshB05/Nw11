@@ -36,6 +36,7 @@ import {
   BRAND_ASSETS,
   DEFAULT_SETTINGS,
   DOWNLOAD_QUALITY_OPTIONS,
+  MUSIC_API_BASE_URL,
   REGIONAL_LANGUAGES,
   STREAMING_QUALITY_OPTIONS,
   THEME_ACCENTS,
@@ -119,6 +120,7 @@ import { SplashScreen } from './components/SplashScreen';
 import { BrandLogo } from './components/BrandLogo';
 import { splashAudio } from './lib/splashAudio';
 import { MusicVideoPlayerHandle } from './components/MusicVideoPlayer';
+import { NetworkNotification, NetworkIssueState } from './components/NetworkNotification';
 
 const STORAGE_KEYS = {
   settings: 'dreamly5_settings_v1',
@@ -146,6 +148,16 @@ export default function App() {
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [networkStatus, setNetworkStatus] = useState<NetworkIssueState>(() =>
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'online'
+  );
+  const [networkDismissed, setNetworkDismissed] = useState(false);
+  const [networkRetrying, setNetworkRetrying] = useState(false);
+  const [offlineRequestPrompt, setOfflineRequestPrompt] = useState<{
+    open: boolean;
+    reason?: string;
+  }>({ open: false });
+  const restoredTimerRef = useRef<number | null>(null);
 
   // Auth & Settings
   const [user, setUser] = useState<User | null>(null);
@@ -453,6 +465,29 @@ export default function App() {
   }, [refreshOfflineTracks]);
 
   // Load Home Feed & Smart Recommendations
+  const reloadHomeFeed = useCallback(async () => {
+    setHomeLoading(true);
+    try {
+      const data = await fetchHomeFeed(settings.musicLanguages);
+      setHomeData(data);
+      const isEmpty =
+        data.songs.length === 0 &&
+        data.trending.length === 0 &&
+        data.playlists.length === 0;
+      if (isEmpty && typeof navigator !== 'undefined' && !navigator.onLine) {
+        setNetworkStatus('offline');
+        setNetworkDismissed(false);
+      }
+    } catch {
+      setNetworkStatus(
+        typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'unstable'
+      );
+      setNetworkDismissed(false);
+    } finally {
+      setHomeLoading(false);
+    }
+  }, [settings.musicLanguages]);
+
   useEffect(() => {
     let active = true;
     setHomeLoading(true);
@@ -461,14 +496,106 @@ export default function App() {
         if (!active) return;
         setHomeData(data);
         setHomeLoading(false);
+        const isEmpty =
+          data.songs.length === 0 &&
+          data.trending.length === 0 &&
+          data.playlists.length === 0;
+        if (isEmpty && typeof navigator !== 'undefined' && !navigator.onLine) {
+          setNetworkStatus('offline');
+          setNetworkDismissed(false);
+        }
       })
       .catch(() => {
-        if (active) setHomeLoading(false);
+        if (!active) return;
+        setHomeLoading(false);
+        setNetworkStatus(
+          typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'unstable'
+        );
+        setNetworkDismissed(false);
       });
     return () => {
       active = false;
     };
   }, [settings.musicLanguages]);
+
+  // Website Network Status & Offline Notification Listeners
+  useEffect(() => {
+    const clearRestoredTimer = () => {
+      if (restoredTimerRef.current !== null) {
+        window.clearTimeout(restoredTimerRef.current);
+        restoredTimerRef.current = null;
+      }
+    };
+
+    const handleOffline = () => {
+      clearRestoredTimer();
+      setNetworkStatus('offline');
+      setNetworkDismissed(false);
+    };
+
+    const handleOnline = () => {
+      clearRestoredTimer();
+      setNetworkStatus('restored');
+      setNetworkDismissed(false);
+      setOfflineRequestPrompt({ open: false });
+      void reloadHomeFeed();
+      restoredTimerRef.current = window.setTimeout(() => {
+        setNetworkStatus('online');
+      }, 3600);
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      clearRestoredTimer();
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [reloadHomeFeed]);
+
+  const handleOpenOfflineLibrary = useCallback(() => {
+    setActiveSection('offline');
+    setFullPlayerOpen(false);
+    setMenuOpen(false);
+    setOpenCollection(null);
+    setOfflineRequestPrompt({ open: false });
+  }, []);
+
+  const handleRetryConnection = useCallback(async () => {
+    if (networkRetrying) return;
+    setNetworkRetrying(true);
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setNetworkStatus('offline');
+        setNetworkDismissed(false);
+        showToast('Still offline — check your Wi-Fi or mobile data.');
+        return;
+      }
+      const res = await fetch(`${MUSIC_API_BASE_URL}/home`, { cache: 'no-store' });
+      if (res.ok) {
+        if (restoredTimerRef.current !== null) {
+          window.clearTimeout(restoredTimerRef.current);
+        }
+        setNetworkStatus('restored');
+        setNetworkDismissed(false);
+        setOfflineRequestPrompt({ open: false });
+        await reloadHomeFeed();
+        restoredTimerRef.current = window.setTimeout(() => {
+          setNetworkStatus('online');
+        }, 3600);
+      } else {
+        setNetworkStatus('unstable');
+        setNetworkDismissed(false);
+      }
+    } catch {
+      setNetworkStatus(
+        typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'unstable'
+      );
+      setNetworkDismissed(false);
+    } finally {
+      setNetworkRetrying(false);
+    }
+  }, [networkRetrying, reloadHomeFeed, showToast]);
 
   // Load New Releases for selected language & emit new track notifications
   useEffect(() => {
@@ -852,16 +979,38 @@ export default function App() {
         setQueue([rawTrack]);
       }
 
-      const resolved = await ensureTrackStreamable(rawTrack);
-      // Prefer offline cached blob if available
-      const offlineBlobUrl = await getOfflineTrackBlobUrl(resolved.id);
+      // Prefer offline cached blob first so cached & local tracks play instantly offline
+      const offlineBlobUrl = await getOfflineTrackBlobUrl(rawTrack.id);
+      const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      if (!offlineBlobUrl && !rawTrack.isLocal && !isOnline) {
+        setNetworkStatus('offline');
+        setNetworkDismissed(false);
+        setOfflineRequestPrompt({
+          open: true,
+          reason: `"${rawTrack.title}" requires an internet connection because it is not cached in your Offline & Lossless Library yet.`,
+        });
+        return;
+      }
+
+      const resolved = offlineBlobUrl || rawTrack.isLocal
+        ? rawTrack
+        : await ensureTrackStreamable(rawTrack);
       const playableTrack: Track = offlineBlobUrl
         ? { ...resolved, streamUrls: { ...resolved.streamUrls, localBlobUrl: offlineBlobUrl } }
         : resolved;
 
       const streamUrl = getBestStreamUrl(playableTrack, settingsRef.current.streamingQuality);
       if (!streamUrl) {
-        showToast('No audio stream available for this item.');
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setNetworkStatus('offline');
+          setNetworkDismissed(false);
+          setOfflineRequestPrompt({
+            open: true,
+            reason: `"${rawTrack.title}" cannot stream offline. Open your Offline & Lossless Library to listen to cached or local files.`,
+          });
+        } else {
+          showToast('No audio stream available for this item.');
+        }
         return;
       }
 
@@ -890,7 +1039,16 @@ export default function App() {
         try {
           await audioEngine.playUrl(streamUrl, withCrossfade);
         } catch {
-          showToast('Playback blocked or stream unavailable — tap Play again.');
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            setNetworkStatus('offline');
+            setNetworkDismissed(false);
+            setOfflineRequestPrompt({
+              open: true,
+              reason: 'Connection lost during playback. Open your Offline & Lossless Library to play saved tracks.',
+            });
+          } else {
+            showToast('Playback blocked or stream unavailable — tap Play again.');
+          }
         }
       }
 
@@ -1310,6 +1468,15 @@ export default function App() {
   const handleDownloadTrack = useCallback(
     async (rawTrack: Track) => {
       if (downloadingIds.has(rawTrack.id)) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine && !offlineIds.has(rawTrack.id)) {
+        setNetworkStatus('offline');
+        setNetworkDismissed(false);
+        setOfflineRequestPrompt({
+          open: true,
+          reason: `Cannot download "${rawTrack.title}" while offline. Open your Offline & Lossless Library to play already-cached tracks or import local FLAC/WAV files.`,
+        });
+        return;
+      }
       const dlQuality: DownloadQuality = settings.downloadQuality || 'mp3-320';
       const dlOpt =
         DOWNLOAD_QUALITY_OPTIONS.find((o) => o.id === dlQuality) ||
@@ -1517,6 +1684,15 @@ export default function App() {
   };
 
   const handleOpenSummary = async (summary: AlbumSummary) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setNetworkStatus('offline');
+      setNetworkDismissed(false);
+      setOfflineRequestPrompt({
+        open: true,
+        reason: `"${summary.name}" cannot load without an internet connection. Open your Offline & Lossless Library to play saved tracks or local audio files.`,
+      });
+      return;
+    }
     if (summary.type === 'song') {
       const song = await fetchSongById(summary.id);
       if (song) {
@@ -1539,16 +1715,33 @@ export default function App() {
   const handleSearch = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!searchQuery.trim()) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setNetworkStatus('offline');
+      setNetworkDismissed(false);
+      setOfflineRequestPrompt({
+        open: true,
+        reason: `Online search for "${searchQuery.trim()}" requires an internet connection. Open your Offline & Lossless Library to listen offline.`,
+      });
+      return;
+    }
     setActiveSection('discover');
     setMenuOpen(false);
     setSearching(true);
-    const [songs, albums, pls] = await Promise.all([
-      searchSongs(searchQuery, 30),
-      searchAlbums(searchQuery, 20),
-      searchPlaylists(searchQuery, 40),
-    ]);
-    setSearchResults({ songs, albums, playlists: pls });
-    setSearching(false);
+    try {
+      const [songs, albums, pls] = await Promise.all([
+        searchSongs(searchQuery, 30),
+        searchAlbums(searchQuery, 20),
+        searchPlaylists(searchQuery, 40),
+      ]);
+      setSearchResults({ songs, albums, playlists: pls });
+    } catch {
+      setNetworkStatus(
+        typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'unstable'
+      );
+      setNetworkDismissed(false);
+    } finally {
+      setSearching(false);
+    }
   };
 
   const handleImportLocalAudioFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1603,7 +1796,22 @@ export default function App() {
           isOpen={menuOpen}
           onClose={() => setMenuOpen(false)}
           activeSection={activeSection}
-          onSelectSection={(sec) => setActiveSection(sec)}
+          onSelectSection={(sec) => {
+            if (
+              typeof navigator !== 'undefined' &&
+              !navigator.onLine &&
+              (sec === 'live-tv' || sec === 'spotify-import')
+            ) {
+              setNetworkStatus('offline');
+              setNetworkDismissed(false);
+              setOfflineRequestPrompt({
+                open: true,
+                reason: `${sec === 'live-tv' ? 'Live TV streaming' : 'Spotify Playlist Import'} requires an active internet connection. Open your Offline & Lossless Library instead.`,
+              });
+              return;
+            }
+            setActiveSection(sec);
+          }}
           playlistLanguage={playlistLanguage}
           onSelectPlaylistLanguage={(lang) => {
             setPlaylistLanguage(lang);
@@ -1756,6 +1964,19 @@ export default function App() {
               )}
             </div>
           </header>
+
+          {/* Website Network Status & Offline Notification System */}
+          <NetworkNotification
+            status={networkDismissed && networkStatus !== 'restored' ? 'online' : networkStatus}
+            offlineCount={offlineRecords.length}
+            isOnOfflineSection={activeSection === 'offline'}
+            retrying={networkRetrying}
+            offlineRequestPrompt={offlineRequestPrompt}
+            onOpenOfflineLibrary={handleOpenOfflineLibrary}
+            onRetryConnection={handleRetryConnection}
+            onDismissBanner={() => setNetworkDismissed(true)}
+            onCloseOfflinePrompt={() => setOfflineRequestPrompt({ open: false })}
+          />
 
           {/* Main Content Scroll Area */}
           <main className={`flex-1 px-4 sm:px-8 py-6 ${currentTrack ? 'pb-28' : 'pb-12'}`}>
