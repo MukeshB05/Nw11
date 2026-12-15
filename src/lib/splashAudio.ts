@@ -108,6 +108,10 @@ class SplashAudioEngine {
     this.masterGain.gain.linearRampToValueAtTime(Math.max(0.0001, target), now + durationSec);
   }
 
+  public isAudiblyPlaying(): boolean {
+    return Boolean(this.audioEl && !this.audioEl.paused && !this.audioEl.muted && this.running);
+  }
+
   public async start(initiallyMuted = false): Promise<'playing' | 'blocked' | 'muted'> {
     this.stopped = false;
     this.muted = initiallyMuted;
@@ -124,16 +128,9 @@ class SplashAudioEngine {
       return 'muted';
     }
 
-    // Attempt brief resume if the environment already permits AudioContext at load time
+    // Try resuming AudioContext non-blockingly if allowed, without delaying immediate audio.play()
     if (ctx && ctx.state === 'suspended') {
-      try {
-        await Promise.race([
-          ctx.resume(),
-          new Promise<void>((resolve) => window.setTimeout(resolve, 80)),
-        ]);
-      } catch {
-        // Suspended until user gesture; continue with direct HTMLAudioElement autoplay check
-      }
+      ctx.resume().catch(() => {});
     }
 
     if (this.stopped) return 'muted';

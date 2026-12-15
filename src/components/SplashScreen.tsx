@@ -216,7 +216,6 @@ export function SplashScreen({
 
     let active = true;
     let audioUnlocked = false;
-    let unlocking = false;
     const shouldPlayIntro = musicEnabledRef.current && !isSongPlayingRef.current;
     setAudioStatus(shouldPlayIntro ? 'playing' : 'muted');
 
@@ -254,7 +253,7 @@ export function SplashScreen({
       if (target?.closest('[data-splash-control="true"]')) return;
       if (
         audioUnlocked ||
-        unlocking ||
+        splashAudio.isAudiblyPlaying() ||
         !musicEnabledRef.current ||
         isSongPlayingRef.current ||
         finishedRef.current ||
@@ -262,15 +261,10 @@ export function SplashScreen({
       ) {
         return;
       }
-      unlocking = true;
-      try {
-        const started = await splashAudio.unlockAndPlay();
-        if (started && active && !isSongPlayingRef.current) {
-          audioUnlocked = true;
-          setAudioStatus('playing');
-        }
-      } finally {
-        unlocking = false;
+      const started = await splashAudio.unlockAndPlay();
+      if (started && active && !isSongPlayingRef.current) {
+        audioUnlocked = true;
+        setAudioStatus('playing');
       }
     };
 
@@ -288,18 +282,14 @@ export function SplashScreen({
     };
 
     window.addEventListener('pointerdown', handlePointerOrTouch, { capture: true, passive: true });
-    window.addEventListener('touchstart', handlePointerOrTouch, { capture: true, passive: true });
     window.addEventListener('touchend', handlePointerOrTouch, { capture: true, passive: true });
-    window.addEventListener('mousedown', handlePointerOrTouch, { capture: true, passive: true });
     window.addEventListener('click', handlePointerOrTouch, { capture: true });
     window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       active = false;
       window.removeEventListener('pointerdown', handlePointerOrTouch, { capture: true });
-      window.removeEventListener('touchstart', handlePointerOrTouch, { capture: true });
       window.removeEventListener('touchend', handlePointerOrTouch, { capture: true });
-      window.removeEventListener('mousedown', handlePointerOrTouch, { capture: true });
       window.removeEventListener('click', handlePointerOrTouch, { capture: true });
       window.removeEventListener('keydown', handleKeyDown);
       clearAllTimers();
@@ -347,7 +337,7 @@ export function SplashScreen({
       setAudioStatus('muted');
       return;
     }
-    if (audioStatus === 'playing') {
+    if (audioStatus === 'playing' && splashAudio.isAudiblyPlaying()) {
       await splashAudio.setMuted(true);
       setAudioStatus('muted');
       onToggleMusicEnabled(false);
