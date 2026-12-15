@@ -419,7 +419,7 @@ export function SplashScreen({
             }}
           />
           <span className="text-[11px] sm:text-xs font-mono-tabular uppercase tracking-[0.2em] text-zinc-300 truncate">
-            Dreamly5 Studio
+            Dreamly Network
           </span>
         </div>
 
