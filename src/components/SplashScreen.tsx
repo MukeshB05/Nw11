@@ -624,7 +624,7 @@ export function SplashScreen({
           }`}
         >
           {/* 360° Rotating Holographic Rings + Animated Photo Border */}
-          <div className="relative flex items-center justify-center w-52 h-52 sm:w-64 sm:h-64 md:w-72 md:h-72">
+          <div className="relative flex items-center justify-center w-48 h-48 sm:w-60 sm:h-60 md:w-64 md:h-64 shrink-0">
             {/* Outer 360° Holographic Orbital Ring */}
             <div
               className="absolute inset-0 rounded-full p-[2.5px] splash-holo-spin"
@@ -656,7 +656,7 @@ export function SplashScreen({
             <div className="absolute inset-7 sm:inset-8 rounded-full border border-dashed border-purple-400/50 splash-holo-spin-fast" />
 
             {/* Animated Conic Photo Border + Circular Admin Portrait */}
-            <div className="relative w-32 h-32 sm:w-40 sm:h-40 md:w-44 md:h-44 rounded-full p-[3.5px] flex items-center justify-center">
+            <div className="relative w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 rounded-full p-[3.5px] flex items-center justify-center">
               {/* Rotating Holographic Border Layer */}
               <div
                 aria-hidden="true"
@@ -702,7 +702,7 @@ export function SplashScreen({
           </div>
 
           {/* Admin Name & Welcome Message */}
-          <div className="mt-4 sm:mt-6 flex flex-col items-center space-y-2 max-w-md w-full">
+          <div className="mt-4 sm:mt-5 flex flex-col items-center space-y-1.5 max-w-md w-full">
             <div className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-mono-tabular uppercase tracking-[0.22em] text-cyan-300">
               <Sparkles size={13} className="text-pink-400 shrink-0" />
               <span>Welcome to Dreamly5 Music</span>
@@ -722,6 +722,22 @@ export function SplashScreen({
               Hi! Welcome back to high-resolution lossless music, synced lyrics &amp; official music videos.
             </p>
           </div>
+
+          {/* Creator Attribution Bottom Block */}
+          <div className="mt-4 sm:mt-5 pt-3 border-t border-white/10 flex flex-col items-center gap-1 w-full max-w-xs">
+            <span className="text-[10px] sm:text-[11px] font-mono-tabular uppercase tracking-[0.26em] text-zinc-400">
+              CREATED &amp; DESIGNED BY
+            </span>
+            <span
+              className="font-display text-sm sm:text-base font-extrabold uppercase tracking-[0.28em] text-transparent splash-holo-text drop-shadow-[0_0_16px_rgba(168,85,247,0.5)]"
+              style={{
+                backgroundImage:
+                  'linear-gradient(90deg, #c084fc 0%, #22d3ee 35%, #f472b6 70%, #60a5fa 100%)',
+              }}
+            >
+              MUKESH
+            </span>
+          </div>
         </section>
       </main>
 
@@ -730,8 +746,9 @@ export function SplashScreen({
         <button
           type="button"
           data-splash-control="true"
+          disabled={exiting}
           onClick={handleSkip}
-          className="min-h-[44px] px-7 py-2.5 rounded-xl border border-cyan-400/45 bg-white/[0.08] hover:bg-white/[0.14] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.18em] uppercase inline-flex items-center gap-2.5 transition-all active:scale-[0.98] whitespace-nowrap shadow-[0_0_24px_rgba(168,85,247,0.32)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+          className="min-h-[44px] px-7 py-2.5 rounded-xl border border-cyan-400/45 bg-white/[0.08] hover:bg-white/[0.14] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.18em] uppercase inline-flex items-center gap-2.5 transition-all active:scale-[0.98] whitespace-nowrap shadow-[0_0_24px_rgba(168,85,247,0.32)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
         >
           <span>TAP TO SKIP</span>
           <FastForward size={15} className="text-cyan-300 shrink-0" />
