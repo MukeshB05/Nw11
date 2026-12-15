@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Disc3, FastForward, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Disc3, FastForward, Volume2, VolumeX } from 'lucide-react';
 import { BRAND_ASSETS, DEVELOPER_INFO } from '../lib/constants';
 import { splashAudio } from '../lib/splashAudio';
 
@@ -19,6 +19,7 @@ const LOGO_PHASE_DURATION_MS = 3000;
 const FADE_OUT_START_MS = 7000;
 const AUTO_CLOSE_MS = 7800;
 const SKIP_FADE_MS = 380;
+const SPLASH_LOGO_GIF_URL = '/src/assets/images/dreamly5gif1.gif';
 
 interface FloatingParticle {
   id: number;
@@ -83,8 +84,8 @@ export function SplashScreen({
   const [phase, setPhase] = useState<SplashPhase>('logo');
   const [exiting, setExiting] = useState(false);
   const [skipExiting, setSkipExiting] = useState(false);
+  const [gifError, setGifError] = useState(false);
   const [markError, setMarkError] = useState(false);
-  const [wordmarkError, setWordmarkError] = useState(false);
   const [adminPhotoError, setAdminPhotoError] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [audioStatus, setAudioStatus] = useState<'playing' | 'blocked' | 'muted'>(
@@ -171,8 +172,8 @@ export function SplashScreen({
   // Preload splash images cleanly when opened to avoid pop-in or flicker during phase switch
   useEffect(() => {
     if (!isOpen) return;
+    setGifError(false);
     setMarkError(false);
-    setWordmarkError(false);
     setAdminPhotoError(false);
 
     const preload = (src: string, onFail: () => void) => {
@@ -183,8 +184,8 @@ export function SplashScreen({
       img.src = src;
     };
 
+    preload(SPLASH_LOGO_GIF_URL, () => setGifError(true));
     preload(BRAND_ASSETS.brandMark, () => setMarkError(true));
-    preload(BRAND_ASSETS.logo, () => setWordmarkError(true));
     preload(DEVELOPER_INFO.logo, () => setAdminPhotoError(true));
   }, [isOpen]);
 
@@ -314,8 +315,8 @@ export function SplashScreen({
       {/* Screen-reader phase announcement */}
       <span className="sr-only" aria-live="polite">
         {phase === 'logo'
-          ? 'Dreamly5 Music holographic studio loading.'
-          : `Welcome to Dreamly5 Music, presented by ${DEVELOPER_INFO.name}.`}
+          ? 'Welcome to Dreamly5 – Your Ultimate Music & Live TV Experience. Dreamly5 brings Music, Videos and Live TV together in one place.'
+          : `Created and designed by ${DEVELOPER_INFO.name}.`}
       </span>
 
       {/* Animated Full-Screen Purple / Cyan / Pink / Blue Holographic Gradient Backdrop */}
@@ -520,10 +521,18 @@ export function SplashScreen({
                 }}
               >
                 <div className="relative w-full h-full rounded-[21px] overflow-hidden bg-black flex items-center justify-center">
-                  {!markError ? (
+                  {!gifError ? (
+                    <img
+                      src={SPLASH_LOGO_GIF_URL}
+                      alt="Dreamly5 Logo"
+                      decoding="async"
+                      onError={() => setGifError(true)}
+                      className="w-full h-full object-contain object-center"
+                    />
+                  ) : !markError ? (
                     <img
                       src={BRAND_ASSETS.brandMark}
-                      alt="Dreamly5 Music 3D Holographic Logo"
+                      alt="Dreamly5 Logo"
                       referrerPolicy="no-referrer"
                       decoding="async"
                       onError={() => setMarkError(true)}
@@ -549,30 +558,17 @@ export function SplashScreen({
             </div>
           </div>
 
-          {/* Glowing Holographic Wordmark & Animated Light */}
-          <div className="relative mt-4 sm:mt-5 flex flex-col items-center space-y-2.5 max-w-md w-full">
+          {/* Logo Bottom Title & Description */}
+          <div className="relative mt-4 sm:mt-6 flex flex-col items-center space-y-2.5 max-w-lg w-full">
             <div className="relative inline-flex flex-col items-center overflow-hidden px-2 py-1">
-              {!wordmarkError ? (
-                <img
-                  src={BRAND_ASSETS.logo}
-                  alt="Dreamly5 Music"
-                  referrerPolicy="no-referrer"
-                  decoding="async"
-                  onError={() => setWordmarkError(true)}
-                  className="h-11 sm:h-14 w-auto max-w-[260px] sm:max-w-[310px] object-contain drop-shadow-[0_0_18px_rgba(34,211,238,0.45)]"
-                />
-              ) : null}
-
               <h1
-                className={`font-display font-extrabold tracking-tight text-transparent splash-holo-text drop-shadow-[0_0_24px_rgba(168,85,247,0.5)] ${
-                  wordmarkError ? 'text-3xl sm:text-5xl' : 'text-2xl sm:text-3xl mt-1'
-                }`}
+                className="font-display font-extrabold text-lg sm:text-2xl md:text-[26px] leading-snug tracking-tight text-transparent splash-holo-text drop-shadow-[0_0_22px_rgba(168,85,247,0.45)]"
                 style={{
                   backgroundImage:
-                    'linear-gradient(90deg, #c084fc 0%, #22d3ee 28%, #f472b6 56%, #60a5fa 80%, #c084fc 100%)',
+                    'linear-gradient(90deg, #c084fc 0%, #22d3ee 30%, #f472b6 62%, #60a5fa 85%, #c084fc 100%)',
                 }}
               >
-                DREAMLY5
+                Welcome to Dreamly5 – Your Ultimate Music &amp; Live TV Experience
               </h1>
 
               {/* Wordmark Light Sweep */}
@@ -586,8 +582,8 @@ export function SplashScreen({
               />
             </div>
 
-            <p className="text-xs sm:text-sm font-medium tracking-[0.22em] uppercase text-cyan-200/85">
-              Holographic Audio Experience
+            <p className="text-xs sm:text-sm text-zinc-300 max-w-md leading-relaxed px-2">
+              Dreamly5 brings Music, Videos and Live TV together in one place.
             </p>
 
             {/* Live Frequency Spectrum Bars */}
@@ -701,42 +697,20 @@ export function SplashScreen({
             </div>
           </div>
 
-          {/* Admin Name & Welcome Message */}
-          <div className="mt-4 sm:mt-5 flex flex-col items-center space-y-1.5 max-w-md w-full">
-            <div className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-mono-tabular uppercase tracking-[0.22em] text-cyan-300">
-              <Sparkles size={13} className="text-pink-400 shrink-0" />
-              <span>Welcome to Dreamly5 Music</span>
-            </div>
-
-            <h2
-              className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-transparent splash-holo-text drop-shadow-[0_0_22px_rgba(34,211,238,0.45)]"
-              style={{
-                backgroundImage:
-                  'linear-gradient(90deg, #ffffff 0%, #22d3ee 32%, #f472b6 66%, #a855f7 100%)',
-              }}
-            >
-              {DEVELOPER_INFO.name}
-            </h2>
-
-            <p className="text-xs sm:text-sm text-zinc-300 max-w-xs sm:max-w-sm leading-relaxed">
-              Hi! Welcome back to high-resolution lossless music, synced lyrics &amp; official music videos.
-            </p>
-          </div>
-
-          {/* Creator Attribution Bottom Block */}
-          <div className="mt-4 sm:mt-5 pt-3 border-t border-white/10 flex flex-col items-center gap-1 w-full max-w-xs">
-            <span className="text-[10px] sm:text-[11px] font-mono-tabular uppercase tracking-[0.26em] text-zinc-400">
+          {/* Bottom Attribution Only: CREATED & DESIGNED BY MUKESH */}
+          <div className="mt-6 sm:mt-8 flex flex-col items-center gap-1.5 w-full max-w-xs">
+            <span className="text-[11px] sm:text-xs font-mono-tabular uppercase tracking-[0.28em] text-zinc-300">
               CREATED &amp; DESIGNED BY
             </span>
-            <span
-              className="font-display text-sm sm:text-base font-extrabold uppercase tracking-[0.28em] text-transparent splash-holo-text drop-shadow-[0_0_16px_rgba(168,85,247,0.5)]"
+            <h2
+              className="font-display text-xl sm:text-2xl font-extrabold uppercase tracking-[0.32em] text-transparent splash-holo-text drop-shadow-[0_0_20px_rgba(168,85,247,0.55)]"
               style={{
                 backgroundImage:
                   'linear-gradient(90deg, #c084fc 0%, #22d3ee 35%, #f472b6 70%, #60a5fa 100%)',
               }}
             >
               MUKESH
-            </span>
+            </h2>
           </div>
         </section>
       </main>
