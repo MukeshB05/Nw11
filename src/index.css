@@ -154,4 +154,197 @@ input[type="range"].seek-slider::-moz-range-thumb {
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
 }
 
+/* Dreamly5 Holographic Splash Screen Keyframes (GPU-composited, zero-flicker) */
+@keyframes splashGradientDrift {
+  0% {
+    transform: translate3d(-4%, -3%, 0) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(4%, 3%, 0) scale(1.08) rotate(12deg);
+  }
+  100% {
+    transform: translate3d(-4%, -3%, 0) scale(1) rotate(0deg);
+  }
+}
 
+@keyframes splashHoloSpin {
+  from {
+    transform: rotate(0deg) translateZ(0);
+  }
+  to {
+    transform: rotate(360deg) translateZ(0);
+  }
+}
+
+@keyframes splashHoloSpinReverse {
+  from {
+    transform: rotate(360deg) translateZ(0);
+  }
+  to {
+    transform: rotate(0deg) translateZ(0);
+  }
+}
+
+@keyframes splash3dFloat {
+  0%, 100% {
+    transform: perspective(900px) rotateX(6deg) rotateY(-8deg) translate3d(0, 0, 0);
+  }
+  25% {
+    transform: perspective(900px) rotateX(2deg) rotateY(7deg) translate3d(0, -6px, 8px);
+  }
+  50% {
+    transform: perspective(900px) rotateX(-5deg) rotateY(8deg) translate3d(0, -3px, 12px);
+  }
+  75% {
+    transform: perspective(900px) rotateX(-2deg) rotateY(-6deg) translate3d(0, 4px, 6px);
+  }
+}
+
+@keyframes splashTextShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes splashLightSweep {
+  0% {
+    transform: translate3d(-140%, -10%, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  55% {
+    transform: translate3d(160%, 10%, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(160%, 10%, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes splashScanBeam {
+  0% {
+    transform: translate3d(0, -110%, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(0, 125%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes splashParticleFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translate3d(var(--px-drift, 10px), var(--py-drift, -22px), 0) scale(1.2);
+    opacity: 0.9;
+  }
+}
+
+@keyframes splashDiamondTwinkle {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(45deg) scale(0.75);
+    opacity: 0.3;
+  }
+  50% {
+    transform: translate3d(var(--dx-drift, 6px), var(--dy-drift, -14px), 0) rotate(225deg) scale(1.2);
+    opacity: 0.95;
+  }
+}
+
+.splash-gradient-drift {
+  animation: splashGradientDrift 9s ease-in-out infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.splash-holo-spin {
+  animation: splashHoloSpin 7s linear infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.splash-holo-spin-fast {
+  animation: splashHoloSpin 4s linear infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.splash-holo-spin-reverse {
+  animation: splashHoloSpinReverse 9.5s linear infinite;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.splash-3d-float {
+  animation: splash3dFloat 5.5s ease-in-out infinite;
+  transform-style: preserve-3d;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.splash-holo-text {
+  background-size: 240% 240%;
+  animation: splashTextShimmer 3.6s ease-in-out infinite;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.splash-light-sweep {
+  animation: splashLightSweep 2.8s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.splash-scan-beam {
+  animation: splashScanBeam 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.splash-particle-float {
+  animation: splashParticleFloat var(--p-dur, 4.5s) ease-in-out infinite;
+  animation-delay: var(--p-delay, 0s);
+  will-change: transform, opacity;
+}
+
+.splash-diamond-twinkle {
+  animation: splashDiamondTwinkle var(--d-dur, 3.4s) ease-in-out infinite;
+  animation-delay: var(--d-delay, 0s);
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-gradient-drift,
+  .splash-holo-spin,
+  .splash-holo-spin-fast,
+  .splash-holo-spin-reverse,
+  .splash-3d-float,
+  .splash-holo-text,
+  .splash-light-sweep,
+  .splash-scan-beam,
+  .splash-particle-float,
+  .splash-diamond-twinkle {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .splash-transition-reduce {
+    transition-duration: 0.15s !important;
+  }
+}
