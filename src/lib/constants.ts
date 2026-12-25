@@ -12,7 +12,7 @@ export const MUSIC_API_BASE_URL = 'https://dreamly5api-three.vercel.app/api';
 export const LYRICS_API_BASE_URL = 'https://lrclib.net/api';
 export const ART_API_BASE_URL = 'https://itunes.apple.com/search';
 
-export const TV_URL = 'https://tv23.mukeshlive.workers.dev';
+export const TV_URL = 'https://dreamly5tv2.pages.dev';
 export const TV_BANNER_URL = 'https://mukeshmusic4u.pages.dev/image/dreamly5musictv.png';
 export const INTRO_SOUNDTRACK_URL = 'https://dreamly7.pages.dev/intro/audio.m4a';
 
