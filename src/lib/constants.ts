@@ -14,7 +14,7 @@ export const ART_API_BASE_URL = 'https://itunes.apple.com/search';
 
 export const TV_URL = 'https://dreamly5tv2.pages.dev';
 export const TV_BANNER_URL = 'https://mukeshmusic4u.pages.dev/image/dreamly5musictv.png';
-export const INTRO_SOUNDTRACK_URL = 'https://dreamly7.pages.dev/intro/audio.m4a';
+export const INTRO_SOUNDTRACK_URL = '/intro/audio.m4a';
 
 export const BRAND_ASSETS = {
   logo: 'https://mukeshmusic4u.pages.dev/image/dreamly5musictv.png',
