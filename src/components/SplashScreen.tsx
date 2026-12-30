@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Disc3, FastForward, Volume2, VolumeX } from 'lucide-react';
-import { BRAND_ASSETS, DEVELOPER_INFO } from '../lib/constants';
+import { DEVELOPER_INFO } from '../lib/constants';
 import { splashAudio } from '../lib/splashAudio';
+import { isAndroidOrGoogleTV } from '../lib/tvDevice';
+import splashLogoGif from '../assets/images/dreamly5gif1.gif';
+import fallbackBrandMark from '../assets/images/dreamly_brand_mark_1797011917052.jpg';
 
 interface SplashScreenProps {
   isOpen: boolean;
   musicEnabled: boolean;
   isSongPlaying?: boolean;
+  androidTvMode?: boolean;
   onToggleMusicEnabled: (enabled: boolean) => void;
   onFinish: () => void;
 }
@@ -20,7 +24,8 @@ const LOGO_PHASE_DURATION_MS = 3000;
 const FADE_OUT_START_MS = 7000;
 const AUTO_CLOSE_MS = 7800;
 const SKIP_FADE_MS = 380;
-const SPLASH_LOGO_GIF_URL = '/src/assets/images/dreamly5gif1.gif';
+const SPLASH_LOGO_GIF_URL = splashLogoGif;
+const FALLBACK_BRAND_MARK_URL = fallbackBrandMark;
 
 interface FloatingParticle {
   id: number;
@@ -80,9 +85,11 @@ export function SplashScreen({
   isOpen,
   musicEnabled,
   isSongPlaying = false,
+  androidTvMode = false,
   onToggleMusicEnabled,
   onFinish,
 }: SplashScreenProps) {
+  const isTvScreen = androidTvMode || isAndroidOrGoogleTV();
   const [phase, setPhase] = useState<SplashPhase>('logo');
   const [exiting, setExiting] = useState(false);
   const [skipExiting, setSkipExiting] = useState(false);
@@ -105,6 +112,7 @@ export function SplashScreen({
   const isSongPlayingRef = useRef(isSongPlaying);
   const onFinishRef = useRef(onFinish);
   const prefersReducedMotionRef = useRef(prefersReducedMotion);
+  const skipBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     musicEnabledRef.current = musicEnabled;
@@ -196,9 +204,18 @@ export function SplashScreen({
     };
 
     preload(SPLASH_LOGO_GIF_URL, () => setGifError(true));
-    preload(BRAND_ASSETS.brandMark, () => setMarkError(true));
+    preload(FALLBACK_BRAND_MARK_URL, () => setMarkError(true));
     preload(DEVELOPER_INFO.logo, () => setAdminPhotoError(true));
   }, [isOpen]);
+
+  // Auto-focus the Skip button on Android TV / Google TV for immediate D-pad OK / Back control
+  useEffect(() => {
+    if (!isOpen || !isTvScreen) return;
+    const id = window.setTimeout(() => {
+      skipBtnRef.current?.focus({ preventScroll: true });
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [isOpen, isTvScreen]);
 
   // Exact 0-3s Logo -> 3-7s Welcome -> 7s Fade-out -> 7.8s Close timeline + intro audio
   useEffect(() => {
@@ -273,7 +290,12 @@ export function SplashScreen({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (
+        e.key === 'Escape' ||
+        e.key === 'Backspace' ||
+        e.key === 'BrowserBack' ||
+        e.key === 'GoBack'
+      ) {
         e.preventDefault();
         handleSkip();
         return;
@@ -353,9 +375,11 @@ export function SplashScreen({
       role="dialog"
       aria-modal="true"
       aria-label="Dreamly5 Music Startup Splash Screen"
-      className={`fixed inset-0 z-[100] w-screen h-[100dvh] bg-black overflow-hidden flex flex-col items-center justify-between px-4 sm:px-8 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] select-none transition-opacity ease-out splash-transition-reduce ${
-        skipExiting ? 'duration-[380ms]' : 'duration-[800ms]'
-      } ${exiting ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
+      className={`fixed inset-0 z-[100] w-screen h-[100dvh] bg-black overflow-hidden flex flex-col items-center justify-between px-5 sm:px-10 lg:px-14 min-[1920px]:px-16 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] select-none transition-opacity ease-out splash-transition-reduce ${
+        isTvScreen ? 'tv-hide-cursor' : ''
+      } ${skipExiting ? 'duration-[380ms]' : 'duration-[800ms]'} ${
+        exiting ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
     >
       {/* Screen-reader phase announcement */}
       <span className="sr-only" aria-live="polite">
@@ -443,12 +467,12 @@ export function SplashScreen({
           />
         ))}
 
-        {/* Full-frame Holographic Scanning Light Beam */}
+        {/* Subtle horizontal studio accent line in Phase 2 (never crosses over portrait face) */}
         <div
-          className="absolute inset-x-0 h-28 splash-scan-beam"
+          className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-px opacity-30"
           style={{
             background:
-              'linear-gradient(180deg, transparent 0%, rgba(34,211,238,0.16) 45%, rgba(236,72,153,0.22) 50%, rgba(168,85,247,0.14) 55%, transparent 100%)',
+              'linear-gradient(90deg, transparent 0%, rgba(34,211,238,0.6) 30%, rgba(236,72,153,0.6) 70%, transparent 100%)',
           }}
         />
       </div>
@@ -477,10 +501,10 @@ export function SplashScreen({
               ? 'Mute intro soundtrack'
               : 'Play intro soundtrack'
           }
-          className={`min-h-11 px-3.5 sm:px-4 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+          className={`min-h-11 px-4 sm:px-5 py-2 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 tv-focus-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
             audioStatus === 'playing' && !isSongPlaying
-              ? 'border-cyan-400/50 bg-white/[0.08] text-white'
-              : 'border-white/[0.15] bg-white/[0.05] text-zinc-200 hover:text-white hover:bg-white/[0.1]'
+              ? 'border-cyan-400/55 bg-white/[0.1] text-white'
+              : 'border-white/[0.18] bg-white/[0.06] text-zinc-200 hover:text-white hover:bg-white/[0.12]'
           }`}
         >
           {audioStatus === 'playing' && !isSongPlaying ? (
@@ -498,140 +522,74 @@ export function SplashScreen({
       </header>
 
       {/* Center Transition Stage: Phase 1 (0-3s Logo) <-> Phase 2 (3-7s Welcome Screen) */}
-      <main className="relative z-10 flex-1 w-full max-w-2xl min-[1920px]:max-w-4xl flex items-center justify-center my-2">
-        {/* PHASE 1: 0–3 SECONDS — Dreamly5 3D Holographic Logo Animation */}
+      <main className="relative z-10 flex-1 w-full max-w-5xl min-[1920px]:max-w-6xl min-[2560px]:max-w-7xl flex items-center justify-center my-2 min-h-0">
+        {/* PHASE 1: 0–3 SECONDS — Crisp Native-Resolution Dreamly5 Logo Showcase (optimized for 16:9 Android TV & Google TV) */}
         <section
           aria-hidden={phase !== 'logo'}
-          className={`absolute inset-0 flex flex-col items-center justify-center text-center px-3 transition-all duration-700 ease-out splash-transition-reduce ${
+          className={`absolute inset-0 flex flex-col items-center justify-center text-center px-3 transition-opacity duration-500 ease-out splash-transition-reduce ${
             phase === 'logo'
-              ? 'opacity-100 scale-100 translate-y-0'
-              : 'opacity-0 scale-95 -translate-y-3 pointer-events-none'
+              ? 'opacity-100'
+              : 'opacity-0 pointer-events-none'
           }`}
         >
-          {/* 3D Holographic Rings + Emblem */}
-          <div className="relative flex items-center justify-center w-44 h-44 sm:w-64 sm:h-64 md:w-72 md:h-72 min-[1920px]:w-80 min-[1920px]:h-80">
-            {/* Outer Holographic Ring (Purple -> Cyan -> Pink -> Blue) */}
-            <div
-              className="absolute inset-0 rounded-full p-[2px] splash-holo-spin opacity-90"
-              style={{
-                background:
-                  'conic-gradient(from 0deg, #a855f7, #22d3ee, #ec4899, #3b82f6, #a855f7)',
-                WebkitMask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
-                mask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
-                filter: 'drop-shadow(0 0 14px rgba(168, 85, 247, 0.55))',
-              }}
-            />
-
-            {/* Middle Counter-Rotating Segmented Ring */}
-            <div
-              className="absolute inset-4 sm:inset-5 rounded-full border border-dashed border-cyan-400/55 splash-holo-spin-reverse"
-              style={{
-                boxShadow:
-                  'inset 0 0 24px rgba(59, 130, 246, 0.25), 0 0 24px rgba(236, 72, 153, 0.25)',
-              }}
-            >
-              <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-cyan-300 shadow-[0_0_12px_#22d3ee]" />
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-pink-400 shadow-[0_0_12px_#ec4899]" />
-            </div>
-
-            {/* Inner Soft Specular Glow Ring */}
-            <div
-              className="absolute inset-9 sm:inset-10 rounded-full splash-holo-spin-fast opacity-75"
-              style={{
-                background:
-                  'conic-gradient(from 180deg, rgba(34,211,238,0.8), transparent 35%, rgba(236,72,153,0.8) 65%, transparent 90%, rgba(168,85,247,0.8))',
-                WebkitMask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
-                mask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
-              }}
-            />
-
-            {/* 3D Floating Holographic Center Crest */}
-            <div className="relative splash-3d-float">
-              <div
-                className="relative w-24 h-24 sm:w-32 sm:h-32 md:w-36 md:h-36 min-[1920px]:w-40 min-[1920px]:h-40 rounded-3xl p-[2.5px] overflow-hidden"
-                style={{
-                  background:
-                    'linear-gradient(135deg, #a855f7 0%, #22d3ee 34%, #ec4899 68%, #3b82f6 100%)',
-                  boxShadow:
-                    '0 0 42px rgba(168, 85, 247, 0.45), 0 0 72px rgba(34, 211, 238, 0.25)',
-                }}
-              >
-                <div className="relative w-full h-full rounded-[21px] overflow-hidden bg-black flex items-center justify-center">
-                  {!gifError ? (
-                    <img
-                      src={SPLASH_LOGO_GIF_URL}
-                      alt="Dreamly5 Logo"
-                      decoding="async"
-                      onError={() => setGifError(true)}
-                      className="w-full h-full object-contain object-center"
-                    />
-                  ) : !markError ? (
-                    <img
-                      src={BRAND_ASSETS.brandMark}
-                      alt="Dreamly5 Logo"
-                      referrerPolicy="no-referrer"
-                      decoding="async"
-                      onError={() => setMarkError(true)}
-                      className="w-full h-full object-cover object-center"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-950 via-black to-cyan-950">
-                      <Disc3 size={52} className="text-cyan-300" />
-                    </div>
-                  )}
-
-                  {/* Animated Holographic Specular Light Sweep */}
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-y-0 -left-1/2 w-1/2 pointer-events-none splash-light-sweep"
-                    style={{
-                      background:
-                        'linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.48) 50%, transparent 100%)',
-                    }}
-                  />
+          {/* Crisp Native 3:2 (508×337) Logo Frame — zero 3D tilt blur or light-sweep washout */}
+          <div
+            className="relative w-[min(86vw,320px)] sm:w-[390px] md:w-[440px] lg:w-[480px] min-[1920px]:w-[508px] min-[2560px]:w-[680px] min-[3200px]:w-[860px] max-h-[42dvh] aspect-[508/337] rounded-3xl p-[3px] shrink-0"
+            style={{
+              background:
+                'linear-gradient(135deg, #a855f7 0%, #22d3ee 36%, #ec4899 70%, #3b82f6 100%)',
+              boxShadow:
+                '0 0 48px rgba(34, 211, 238, 0.28), 0 0 92px rgba(168, 85, 247, 0.24)',
+            }}
+          >
+            <div className="relative w-full h-full rounded-[21px] overflow-hidden bg-black flex items-center justify-center">
+              {!gifError ? (
+                <img
+                  src={SPLASH_LOGO_GIF_URL}
+                  alt="Dreamly5 Logo"
+                  decoding="sync"
+                  onError={() => setGifError(true)}
+                  className="w-full h-full object-contain object-center"
+                />
+              ) : !markError ? (
+                <img
+                  src={FALLBACK_BRAND_MARK_URL}
+                  alt="Dreamly5 Logo"
+                  decoding="sync"
+                  onError={() => setMarkError(true)}
+                  className="w-full h-full object-contain object-center bg-black"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-950 via-black to-cyan-950">
+                  <Disc3 size={72} className="text-cyan-300" />
                 </div>
-              </div>
+              )}
             </div>
           </div>
 
-          {/* Logo Bottom Title & Description */}
-          <div className="relative mt-4 sm:mt-6 flex flex-col items-center space-y-2.5 max-w-lg min-[1920px]:max-w-2xl w-full">
-            <div className="relative inline-flex flex-col items-center overflow-hidden px-2 py-1">
-              <h1
-                className="font-display font-extrabold text-lg sm:text-2xl md:text-[26px] leading-snug tracking-tight text-transparent splash-holo-text drop-shadow-[0_0_22px_rgba(168,85,247,0.45)]"
-                style={{
-                  backgroundImage:
-                    'linear-gradient(90deg, #c084fc 0%, #22d3ee 30%, #f472b6 62%, #60a5fa 85%, #c084fc 100%)',
-                }}
-              >
-                Welcome to Dreamly5 – Your Ultimate Music &amp; Live TV Experience
-              </h1>
+          {/* Crisp Logo Bottom Title & Description (razor-sharp on 1080p & 4K TVs) */}
+          <div className="relative mt-5 sm:mt-7 lg:mt-8 flex flex-col items-center space-y-2.5 sm:space-y-3 max-w-3xl min-[1920px]:max-w-4xl w-full px-2">
+            <h1
+              className="font-display font-extrabold text-xl sm:text-2xl md:text-3xl lg:text-4xl leading-tight tracking-tight text-white"
+              style={{
+                textShadow: '0 2px 18px rgba(34, 211, 238, 0.35)',
+              }}
+            >
+              Welcome to{' '}
+              <span className="text-cyan-300">Dreamly5</span>
+              {' '}– Your Ultimate Music &amp; Live TV Experience
+            </h1>
 
-              {/* Wordmark Light Sweep */}
-              <div
-                aria-hidden="true"
-                className="absolute inset-y-0 -left-1/3 w-1/3 pointer-events-none splash-light-sweep"
-                style={{
-                  background:
-                    'linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent)',
-                }}
-              />
-            </div>
-
-            <p className="text-xs sm:text-sm text-zinc-300 max-w-md leading-relaxed px-2">
+            <p className="text-sm sm:text-base lg:text-xl text-zinc-200 max-w-2xl leading-relaxed">
               Dreamly5 brings Music, Videos and Live TV together in one place.
             </p>
 
-            {/* Live Frequency Spectrum Bars */}
-            <div className="h-8 flex items-center justify-center gap-1 pt-1" aria-hidden="true">
+            {/* Clean Frequency Spectrum Bars */}
+            <div className="h-9 sm:h-10 flex items-center justify-center gap-1.5 pt-2" aria-hidden="true">
               {barLevels.map((lvl, idx) => (
                 <span
                   key={idx}
-                  className="w-1 h-7 rounded-full origin-center transition-transform duration-75"
+                  className="w-1 sm:w-1.5 h-8 rounded-full origin-center transition-transform duration-75"
                   style={{
                     background:
                       idx % 4 === 0
@@ -642,7 +600,7 @@ export function SplashScreen({
                             ? '#ec4899'
                             : '#3b82f6',
                     transform: `scaleY(${lvl.toFixed(3)})`,
-                    opacity: audioStatus === 'playing' ? 0.65 + lvl * 0.35 : 0.4 + lvl * 0.3,
+                    opacity: audioStatus === 'playing' ? 0.72 + lvl * 0.28 : 0.45 + lvl * 0.3,
                   }}
                 />
               ))}
@@ -650,103 +608,69 @@ export function SplashScreen({
           </div>
         </section>
 
-        {/* PHASE 2: 3–7 SECONDS — Admin Profile Welcome Screen */}
+        {/* PHASE 2: 3–7 SECONDS — Crisp Admin Profile Welcome Screen */}
         <section
           aria-hidden={phase !== 'welcome'}
-          className={`absolute inset-0 flex flex-col items-center justify-center text-center px-3 transition-all duration-700 ease-out splash-transition-reduce ${
+          className={`absolute inset-0 flex flex-col items-center justify-center text-center px-3 transition-opacity duration-500 ease-out splash-transition-reduce ${
             phase === 'welcome'
-              ? 'opacity-100 scale-100 translate-y-0'
-              : 'opacity-0 scale-105 translate-y-3 pointer-events-none'
+              ? 'opacity-100'
+              : 'opacity-0 pointer-events-none'
           }`}
         >
-          {/* 360° Rotating Holographic Rings + Animated Photo Border */}
-          <div className="relative flex items-center justify-center w-44 h-44 sm:w-60 sm:h-60 md:w-64 md:h-64 min-[1920px]:w-72 min-[1920px]:h-72 shrink-0">
-            {/* Outer 360° Holographic Orbital Ring */}
+          {/* Crisp Circular Rings (no blurry drop-shadow masks) + Large Sharp Admin Portrait */}
+          <div className="relative flex items-center justify-center w-56 h-56 sm:w-64 sm:h-64 md:w-72 md:h-72 lg:w-80 lg:h-80 shrink-0">
+            {/* Outer Crisp Orbital Ring */}
             <div
-              className="absolute inset-0 rounded-full p-[2.5px] splash-holo-spin"
+              className="absolute inset-0 rounded-full border-2 border-dashed border-cyan-400/55 splash-holo-spin"
+            />
+            {/* Secondary Counter-Rotating Ring */}
+            <div
+              className="absolute inset-4 sm:inset-5 rounded-full border-2 border-purple-400/45 splash-holo-spin-reverse"
+            >
+              <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-cyan-300" />
+              <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-pink-400" />
+            </div>
+
+            {/* Sharp Conic Photo Frame + Circular Admin Portrait (no scan beam over face) */}
+            <div
+              className="relative w-36 h-36 sm:w-44 sm:h-44 md:w-52 md:h-52 lg:w-56 lg:h-56 min-[1920px]:w-64 min-[1920px]:h-64 rounded-full p-[4px] flex items-center justify-center"
               style={{
                 background:
-                  'conic-gradient(from 0deg, #a855f7, #22d3ee, #ec4899, #3b82f6, #a855f7)',
-                WebkitMask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
-                mask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 1.5px))',
-                filter: 'drop-shadow(0 0 16px rgba(34, 211, 238, 0.55))',
+                  'linear-gradient(135deg, #a855f7 0%, #22d3ee 36%, #ec4899 70%, #3b82f6 100%)',
+                boxShadow:
+                  '0 0 40px rgba(34, 211, 238, 0.32), 0 0 72px rgba(168, 85, 247, 0.25)',
               }}
-            />
-
-            {/* Secondary Counter-Rotating 360° Ring */}
-            <div
-              className="absolute inset-3.5 sm:inset-4 rounded-full p-[2px] splash-holo-spin-reverse opacity-90"
-              style={{
-                background:
-                  'conic-gradient(from 90deg, rgba(236,72,153,0.95), transparent 28%, rgba(34,211,238,0.95) 54%, transparent 80%, rgba(168,85,247,0.95))',
-                WebkitMask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
-                mask:
-                  'radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px))',
-              }}
-            />
-
-            {/* Inner Dashed Precision Ring */}
-            <div className="absolute inset-7 sm:inset-8 rounded-full border border-dashed border-purple-400/50 splash-holo-spin-fast" />
-
-            {/* Animated Conic Photo Border + Circular Admin Portrait */}
-            <div className="relative w-24 h-24 sm:w-36 sm:h-36 md:w-40 md:h-40 min-[1920px]:w-44 min-[1920px]:h-44 rounded-full p-[3.5px] flex items-center justify-center">
-              {/* Rotating Holographic Border Layer */}
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 rounded-full splash-holo-spin-fast"
-                style={{
-                  background:
-                    'conic-gradient(from 0deg, #a855f7, #22d3ee, #ec4899, #3b82f6, #a855f7)',
-                  boxShadow:
-                    '0 0 36px rgba(168, 85, 247, 0.5), 0 0 56px rgba(34, 211, 238, 0.3)',
-                }}
-              />
-
-              {/* Portrait Container */}
+            >
               <div className="relative w-full h-full rounded-full overflow-hidden bg-zinc-950 ring-2 ring-black flex items-center justify-center">
                 {!adminPhotoError ? (
                   <img
                     src={DEVELOPER_INFO.logo}
                     alt={`${DEVELOPER_INFO.name} — Dreamly5 Music Admin`}
                     referrerPolicy="no-referrer"
-                    decoding="async"
+                    decoding="sync"
                     onError={() => setAdminPhotoError(true)}
                     className="w-full h-full object-cover object-top"
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-900 via-zinc-950 to-cyan-900">
-                    <span className="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight">
+                    <span className="font-display text-4xl sm:text-5xl font-bold text-white tracking-tight">
                       MB
                     </span>
                   </div>
                 )}
-
-                {/* Scanning Light Across Portrait Frame */}
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-x-0 h-10 pointer-events-none splash-scan-beam"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, transparent 0%, rgba(34,211,238,0.45) 50%, transparent 100%)',
-                  }}
-                />
               </div>
             </div>
           </div>
 
           {/* Bottom Attribution Only: CREATED & DESIGNED BY MUKESH */}
-          <div className="mt-6 sm:mt-8 flex flex-col items-center gap-1.5 w-full max-w-xs">
-            <span className="text-[11px] sm:text-xs font-mono-tabular uppercase tracking-[0.28em] text-zinc-300">
+          <div className="mt-7 sm:mt-9 flex flex-col items-center gap-2 w-full max-w-lg">
+            <span className="text-xs sm:text-sm lg:text-base font-mono-tabular uppercase tracking-[0.28em] text-zinc-200">
               CREATED &amp; DESIGNED BY
             </span>
             <h2
-              className="font-display text-xl sm:text-2xl font-extrabold uppercase tracking-[0.32em] text-transparent splash-holo-text drop-shadow-[0_0_20px_rgba(168,85,247,0.55)]"
+              className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold uppercase tracking-[0.34em] text-white"
               style={{
-                backgroundImage:
-                  'linear-gradient(90deg, #c084fc 0%, #22d3ee 35%, #f472b6 70%, #60a5fa 100%)',
+                textShadow: '0 2px 20px rgba(168, 85, 247, 0.45)',
               }}
             >
               MUKESH
@@ -755,17 +679,18 @@ export function SplashScreen({
         </section>
       </main>
 
-      {/* Bottom Bar: TAP TO SKIP Action */}
+      {/* Bottom Bar: TAP TO SKIP Action (auto-focused on Android TV / Google TV) */}
       <footer className="relative z-20 w-full max-w-md min-[1920px]:max-w-xl flex flex-col items-center gap-2 pb-1">
         <button
+          ref={skipBtnRef}
           type="button"
           data-splash-control="true"
           disabled={exiting}
           onClick={handleSkip}
-          className="min-h-11 px-7 py-2.5 rounded-xl border border-cyan-400/45 bg-white/[0.08] hover:bg-white/[0.14] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.18em] uppercase inline-flex items-center gap-2.5 transition-all active:scale-[0.98] whitespace-nowrap shadow-[0_0_24px_rgba(168,85,247,0.32)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
+          className="tv-focus-ring min-h-12 px-8 py-3 rounded-xl border-2 border-cyan-400/65 bg-white/[0.1] hover:bg-white/[0.18] text-white font-display font-semibold text-xs sm:text-sm lg:text-base tracking-[0.18em] uppercase inline-flex items-center gap-2.5 transition-all active:scale-[0.98] whitespace-nowrap focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-400/80 disabled:opacity-50"
         >
-          <span>TAP TO SKIP</span>
-          <FastForward size={15} className="text-cyan-300 shrink-0" />
+          <span>{isTvScreen ? 'PRESS OK TO SKIP' : 'TAP TO SKIP'}</span>
+          <FastForward size={16} className="text-cyan-300 shrink-0" />
         </button>
       </footer>
     </div>

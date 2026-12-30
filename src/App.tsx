@@ -3392,6 +3392,7 @@ export default function App() {
           isOpen={showSplash}
           musicEnabled={settings.splashMusicEnabled ?? true}
           isSongPlaying={isPlaying}
+          androidTvMode={tvPrefs.androidTvMode}
           onToggleMusicEnabled={(enabled) => handleUpdateSettings({ splashMusicEnabled: enabled })}
           onFinish={() => setShowSplash(false)}
         />
