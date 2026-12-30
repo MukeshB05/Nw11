@@ -82,6 +82,34 @@
       height: 10px;
     }
   }
+
+  /* Android TV / Google TV Mode — hide mouse cursor and emphasize D-pad remote focus borders */
+  html.android-tv-mode,
+  html.android-tv-mode *,
+  .tv-hide-cursor,
+  .tv-hide-cursor * {
+    cursor: none !important;
+  }
+
+  html.android-tv-mode :is(button, a, input, select, textarea, [tabindex="0"]):focus-visible,
+  html.android-tv-mode :is(button, a, input, select, textarea, [tabindex="0"]):focus,
+  .tv-focus-ring:focus-visible,
+  .tv-focus-ring:focus {
+    outline: 3px solid var(--accent-hex);
+    outline-offset: 3px;
+    box-shadow: 0 0 0 6px rgba(var(--accent-rgb), 0.28), 0 10px 28px rgba(0, 0, 0, 0.55);
+  }
+
+  @media (min-width: 3200px) and (min-height: 1600px) {
+    html.android-tv-mode :is(button, a, input, select, textarea, [tabindex="0"]):focus-visible,
+    html.android-tv-mode :is(button, a, input, select, textarea, [tabindex="0"]):focus,
+    .tv-focus-ring:focus-visible,
+    .tv-focus-ring:focus {
+      outline: 5px solid var(--accent-hex);
+      outline-offset: 4px;
+      box-shadow: 0 0 0 9px rgba(var(--accent-rgb), 0.3), 0 14px 36px rgba(0, 0, 0, 0.65);
+    }
+  }
 }
 
 .glass-panel {

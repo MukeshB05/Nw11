@@ -121,6 +121,11 @@ import { BrandLogo } from './components/BrandLogo';
 import { splashAudio } from './lib/splashAudio';
 import { MusicVideoPlayerHandle } from './components/MusicVideoPlayer';
 import { NetworkNotification, NetworkIssueState } from './components/NetworkNotification';
+import {
+  TvDevicePreferences,
+  loadTvPreferences,
+  saveTvPreferences,
+} from './lib/tvDevice';
 
 const STORAGE_KEYS = {
   settings: 'dreamly5_settings_v1',
@@ -170,6 +175,22 @@ export default function App() {
     ...readLocalJson<Partial<UserSettings>>(STORAGE_KEYS.settings, DEFAULT_SETTINGS),
     splashMusicEnabled: true,
   }));
+  const [tvPrefs, setTvPrefs] = useState<TvDevicePreferences>(() => loadTvPreferences());
+
+  const handleUpdateTvPrefs = useCallback((partial: Partial<TvDevicePreferences>) => {
+    setTvPrefs((prev) => {
+      const next: TvDevicePreferences = { ...prev, ...partial };
+      saveTvPreferences(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('android-tv-mode', tvPrefs.androidTvMode);
+    return () => {
+      document.documentElement.classList.remove('android-tv-mode');
+    };
+  }, [tvPrefs.androidTvMode]);
 
   // User Library State
   const [favorites, setFavorites] = useState<Track[]>(() =>
@@ -3297,6 +3318,15 @@ export default function App() {
                 syncStatus={syncStatus}
                 authError={authError}
                 syncing={manualSyncing}
+                tvPrefs={tvPrefs}
+                onUpdateTvPrefs={handleUpdateTvPrefs}
+                onLaunchTvPlayer={() => {
+                  if (currentTrack) {
+                    setFullPlayerOpen(true);
+                  } else {
+                    showToast('Play any song to open the full-screen TV player');
+                  }
+                }}
                 onUpdateSettings={handleUpdateSettings}
                 onSignIn={async () => {
                   setAuthError(null);
@@ -3429,6 +3459,9 @@ export default function App() {
           rgbCoverBackground={settings.rgbCoverBackground}
           musicVideoModeEnabled={settings.musicVideoModeEnabled ?? true}
           defaultVideoQuality={settings.defaultVideoQuality || 'auto'}
+          androidTvMode={tvPrefs.androidTvMode}
+          tvPrefs={tvPrefs}
+          isOnline={networkStatus !== 'offline'}
           mediaMode={mediaMode}
           videoMatch={videoMatch}
           videoLoading={videoLoading}

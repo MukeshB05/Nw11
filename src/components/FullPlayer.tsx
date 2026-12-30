@@ -25,9 +25,11 @@ import {
 import { LyricsData, MusicVideoMatch, PlayerMediaMode, Track, VideoQuality } from '../types/music';
 import { audioEngine, formatTime } from '../lib/audioEngine';
 import { CoverRgbPalette, extractCoverRgbPalette } from '../lib/colorExtractor';
+import { TvDevicePreferences } from '../lib/tvDevice';
 import { ArtworkImage } from './ArtworkImage';
 import { ActionBar } from './ActionBar';
 import { MusicVideoPlayer, MusicVideoPlayerHandle } from './MusicVideoPlayer';
+import { AndroidTVPlayer } from './AndroidTVPlayer';
 
 interface FullPlayerProps {
   isOpen: boolean;
@@ -79,6 +81,9 @@ interface FullPlayerProps {
   onPlayQueueTrack: (track: Track) => void;
   onOpenEqualizer: () => void;
   onRefreshLyrics?: (customQuery?: { title?: string; artist?: string }) => void;
+  androidTvMode?: boolean;
+  tvPrefs?: TvDevicePreferences;
+  isOnline?: boolean;
 }
 
 type FullViewMode = 'cover' | 'lyrics' | 'queue';
@@ -133,6 +138,9 @@ export function FullPlayer({
   onPlayQueueTrack,
   onOpenEqualizer,
   onRefreshLyrics,
+  androidTvMode = false,
+  tvPrefs,
+  isOnline = true,
 }: FullPlayerProps) {
   const [viewMode, setViewMode] = useState<FullViewMode>('cover');
   const [autoScroll, setAutoScroll] = useState(true);
@@ -159,8 +167,9 @@ export function FullPlayer({
 
   const isVideoViewActive =
     musicVideoModeEnabled && mediaMode === 'video' && Boolean(track && !track.isLocal);
+  const useAndroidTvLayout = androidTvMode && !isVideoViewActive;
   const shouldKeepScreenAwake =
-    isOpen && isPlaying && (isVideoViewActive || viewMode === 'lyrics');
+    isOpen && isPlaying && (isVideoViewActive || viewMode === 'lyrics' || useAndroidTvLayout);
 
   // Automatic Screen Wake Lock during Music Video playback & Lyrics scrolling;
   // automatically releases when shifting back to Audio mode, pausing, or minimizing.
@@ -271,7 +280,7 @@ export function FullPlayer({
 
   // Close on Escape (when not in native fullscreen) or dismiss sleep menu
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || useAndroidTvLayout) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (videoPlayerRef.current?.isFullscreen()) {
@@ -285,7 +294,7 @@ export function FullPlayer({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, showSleepMenu, onClose, videoPlayerRef]);
+  }, [isOpen, useAndroidTvLayout, showSleepMenu, onClose, videoPlayerRef]);
 
   // Automatically enter native browser fullscreen if enabled when FullPlayer opens
   useEffect(() => {
@@ -390,7 +399,7 @@ export function FullPlayer({
 
   // Live Audio Spectrum Visualizer (active in Cover audio mode)
   useEffect(() => {
-    if (!isOpen || viewMode !== 'cover' || mediaMode === 'video') return;
+    if (!isOpen || useAndroidTvLayout || viewMode !== 'cover' || mediaMode === 'video') return;
     let rafId = 0;
     const freqData = new Uint8Array(new ArrayBuffer(64));
 
@@ -436,9 +445,48 @@ export function FullPlayer({
 
     rafId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafId);
-  }, [isOpen, isPlaying, viewMode, coverRgb, rgbCoverBackground]);
+  }, [isOpen, isPlaying, useAndroidTvLayout, viewMode, mediaMode, coverRgb, rgbCoverBackground]);
 
   if (!isOpen || !track) return null;
+
+  if (useAndroidTvLayout && tvPrefs) {
+    return (
+      <div ref={containerRef} className="fixed inset-0 z-50 w-screen h-[100dvh]">
+        <AndroidTVPlayer
+          isOpen={isOpen}
+          onClose={onClose}
+          track={track}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          volume={volume}
+          shuffle={shuffle}
+          repeatMode={repeatMode}
+          qualityLabel={qualityLabel}
+          lyrics={lyrics}
+          lyricsLoading={lyricsLoading}
+          isLiked={isLiked}
+          rgbCoverBackground={rgbCoverBackground}
+          coverRgb={coverRgb}
+          musicVideoModeEnabled={musicVideoModeEnabled}
+          isNativeFullscreen={isNativeFullscreen}
+          isOnline={isOnline}
+          tvPrefs={tvPrefs}
+          onToggleFullscreen={toggleNativeFullscreen}
+          onOpenVideoMode={() => onSelectMediaMode('video')}
+          onTogglePlay={onTogglePlay}
+          onPrev={onPrev}
+          onNext={onNext}
+          onSeek={onSeek}
+          onVolumeChange={(v) => onVolumeChange?.(v)}
+          onToggleShuffle={onToggleShuffle}
+          onCycleRepeat={onCycleRepeat}
+          onToggleLike={onToggleLike}
+          onRefreshLyrics={onRefreshLyrics ? () => onRefreshLyrics() : undefined}
+        />
+      </div>
+    );
+  }
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const hasAnyLyrics = lyrics.synced.length > 0 || lyrics.plain.length > 0;

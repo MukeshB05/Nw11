@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { User } from 'firebase/auth';
-import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2, Download, Film, MonitorPlay } from 'lucide-react';
+import { Cloud, LogOut, Speaker, Bell, Palette, Globe, Check, Code2, ExternalLink, MapPin, Calendar, RefreshCw, AlertTriangle, Copy, Volume2, Download, Film, MonitorPlay, Tv, Bluetooth, Wifi, WifiOff, Unlink } from 'lucide-react';
 import {
   GlassAppearance,
   RegionalLanguage,
@@ -12,11 +12,21 @@ import {
   DEVELOPER_INFO,
   DOWNLOAD_QUALITY_OPTIONS,
   INTERFACE_LANGUAGES,
+  MUSIC_API_BASE_URL,
   REGIONAL_LANGUAGES,
   STREAMING_QUALITY_OPTIONS,
   THEME_ACCENTS,
 } from '../lib/constants';
 import { FIREBASE_PROJECT_ID, GoogleAuthFeedback } from '../lib/firebase';
+import {
+  BrowserNetworkSnapshot,
+  TvDevicePreferences,
+  disconnectActiveBluetoothDevice,
+  isAndroidOrGoogleTV,
+  isWebBluetoothSupported,
+  readBrowserNetworkInfo,
+  requestRealBluetoothPairing,
+} from '../lib/tvDevice';
 
 function formatAutomaticLastUpdated(): string {
   try {
@@ -41,6 +51,9 @@ interface SettingsViewProps {
   syncStatus: string;
   authError?: GoogleAuthFeedback | null;
   syncing?: boolean;
+  tvPrefs: TvDevicePreferences;
+  onUpdateTvPrefs: (partial: Partial<TvDevicePreferences>) => void;
+  onLaunchTvPlayer?: () => void;
   onUpdateSettings: (partial: Partial<UserSettings>) => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -55,6 +68,9 @@ export function SettingsView({
   syncStatus,
   authError,
   syncing = false,
+  tvPrefs,
+  onUpdateTvPrefs,
+  onLaunchTvPlayer,
   onUpdateSettings,
   onSignIn,
   onSignOut,
@@ -64,7 +80,76 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [devLogoFailed, setDevLogoFailed] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
+  const [btStatus, setBtStatus] = useState<string>('');
+  const [btPairing, setBtPairing] = useState(false);
+  const [pairedNameInput, setPairedNameInput] = useState(tvPrefs.pairedDeviceName);
+  const [btNameInput, setBtNameInput] = useState(tvPrefs.bluetoothDeviceName);
+  const [wifiNameInput, setWifiNameInput] = useState(tvPrefs.wifiNetworkName);
+  const [netSnapshot, setNetSnapshot] = useState<BrowserNetworkSnapshot>(() =>
+    readBrowserNetworkInfo()
+  );
+  const [netTesting, setNetTesting] = useState(false);
+  const [netTestMessage, setNetTestMessage] = useState('');
   const lastUpdatedDisplay = formatAutomaticLastUpdated();
+  const detectedTv = isAndroidOrGoogleTV();
+  const btSupported = isWebBluetoothSupported();
+
+  const handlePairBluetooth = async () => {
+    setBtPairing(true);
+    setBtStatus('');
+    try {
+      const result = await requestRealBluetoothPairing(() => {
+        onUpdateTvPrefs({ bluetoothConnected: false });
+        setBtStatus('Bluetooth device disconnected.');
+      });
+      setBtStatus(result.message);
+      if (result.ok && result.deviceName) {
+        setBtNameInput(result.deviceName);
+        onUpdateTvPrefs({
+          bluetoothDeviceName: result.deviceName,
+          bluetoothConnected: Boolean(result.connected),
+        });
+      }
+    } finally {
+      setBtPairing(false);
+    }
+  };
+
+  const handleDisconnectBluetooth = () => {
+    disconnectActiveBluetoothDevice();
+    setBtNameInput('');
+    setBtStatus('Bluetooth device removed from this browser.');
+    onUpdateTvPrefs({ bluetoothDeviceName: '', bluetoothConnected: false });
+  };
+
+  const handleTestWifiConnection = async () => {
+    setNetTesting(true);
+    setNetTestMessage('');
+    const snap = readBrowserNetworkInfo();
+    setNetSnapshot(snap);
+    if (!snap.online) {
+      setNetTestMessage('Device is currently offline. Check your Wi-Fi or Ethernet connection.');
+      setNetTesting(false);
+      return;
+    }
+    const start = performance.now();
+    try {
+      const res = await fetch(`${MUSIC_API_BASE_URL}/home`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      const latency = Math.round(performance.now() - start);
+      if (res.ok) {
+        setNetTestMessage(`Connected (${snap.type}) — Dreamly5 server responded in ${latency} ms.`);
+      } else {
+        setNetTestMessage(`Network reachable, server returned HTTP ${res.status}.`);
+      }
+    } catch {
+      setNetTestMessage('Unable to reach Dreamly5 server. Check Wi-Fi or firewall settings.');
+    } finally {
+      setNetTesting(false);
+    }
+  };
 
   const toggleMusicLanguage = (lang: RegionalLanguage) => {
     const exists = settings.musicLanguages.includes(lang);
@@ -633,6 +718,223 @@ export function SettingsView({
               {(settings.splashMusicEnabled ?? true) ? 'Intro Music: On' : 'Intro Music: Off'}
             </button>
           </div>
+        </div>
+      </section>
+
+      {/* 5b. Android TV / Google TV Mode, Bluetooth & Wi-Fi Networks */}
+      <section className="glass-panel rounded-2xl p-6 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-white/[0.07]">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5 text-white font-display font-semibold text-lg">
+              <Tv size={20} className="text-[var(--accent-hex)]" />
+              <h2>Android TV &amp; Google TV Mode</h2>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Switch to the dedicated 16:9 television player with large HD album cover on the left, auto-scrolling synchronized lyrics on the right, D-pad remote focus borders, and hidden mouse cursor.
+              {detectedTv ? ' Android / Google TV device detected.' : ''}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5 self-start sm:self-auto shrink-0">
+            {tvPrefs.androidTvMode && onLaunchTvPlayer && (
+              <button
+                type="button"
+                onClick={onLaunchTvPlayer}
+                className="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs font-semibold text-white whitespace-nowrap min-h-9"
+              >
+                Open TV Player
+              </button>
+            )}
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.05] border border-white/[0.08]"
+              role="group"
+              aria-label="Android TV Mode"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateTvPrefs({ androidTvMode: true, hasExplicitMode: true })
+                }
+                className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-9 ${
+                  tvPrefs.androidTvMode
+                    ? 'bg-[var(--accent-hex)] text-zinc-950'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                ON
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateTvPrefs({ androidTvMode: false, hasExplicitMode: true })
+                }
+                className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap min-h-9 ${
+                  !tvPrefs.androidTvMode
+                    ? 'bg-white/[0.16] text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                OFF
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Paired TV / Device Name */}
+        <div className="space-y-2 pb-5 border-b border-white/[0.07]">
+          <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400 block">
+            Paired TV / Device Name
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={pairedNameInput}
+              onChange={(e) => setPairedNameInput(e.target.value)}
+              placeholder="e.g. Living Room Google TV"
+              maxLength={80}
+              className="flex-1 h-10 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateTvPrefs({ pairedDeviceName: pairedNameInput.trim() })
+              }
+              className="px-4 h-10 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs hover:opacity-90 whitespace-nowrap shrink-0"
+            >
+              Save Device Name
+            </button>
+          </div>
+        </div>
+
+        {/* Bluetooth Audio & Device Pairing */}
+        <div className="space-y-3 pb-5 border-b border-white/[0.07]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
+                <Bluetooth
+                  size={17}
+                  className={tvPrefs.bluetoothConnected ? 'text-sky-400' : 'text-[var(--accent-hex)]'}
+                />
+                <h3>Bluetooth Audio &amp; Pairing</h3>
+              </div>
+              <p className="text-xs text-zinc-400">
+                {tvPrefs.bluetoothDeviceName
+                  ? `${tvPrefs.bluetoothConnected ? 'Connected to' : 'Paired device'}: ${tvPrefs.bluetoothDeviceName}`
+                  : btSupported
+                  ? 'No Bluetooth audio device paired yet.'
+                  : 'Browser Bluetooth scanning is unavailable here; you can save your TV speaker or soundbar name below.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={btPairing}
+                onClick={handlePairBluetooth}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white whitespace-nowrap disabled:opacity-60"
+              >
+                <Bluetooth size={14} className="text-sky-400" />
+                <span>{btPairing ? 'Scanning...' : 'Connect / Pair Bluetooth'}</span>
+              </button>
+              {tvPrefs.bluetoothDeviceName && (
+                <button
+                  type="button"
+                  onClick={handleDisconnectBluetooth}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-zinc-300 whitespace-nowrap"
+                >
+                  <Unlink size={13} />
+                  <span>Forget</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={btNameInput}
+              onChange={(e) => setBtNameInput(e.target.value)}
+              placeholder="Paired Bluetooth speaker or soundbar name"
+              maxLength={80}
+              className="flex-1 h-10 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const cleaned = btNameInput.trim();
+                onUpdateTvPrefs({
+                  bluetoothDeviceName: cleaned,
+                  bluetoothConnected: Boolean(cleaned && tvPrefs.bluetoothConnected),
+                });
+                setBtStatus(cleaned ? `Saved paired Bluetooth device "${cleaned}".` : 'Cleared Bluetooth device name.');
+              }}
+              className="px-4 h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white whitespace-nowrap shrink-0"
+            >
+              Save Pair Name
+            </button>
+          </div>
+
+          {btStatus && (
+            <p className="text-xs text-sky-300">{btStatus}</p>
+          )}
+        </div>
+
+        {/* Wi-Fi & Network Connection */}
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-white font-display font-semibold text-base">
+                {netSnapshot.online ? (
+                  <Wifi size={17} className="text-[var(--accent-hex)]" />
+                ) : (
+                  <WifiOff size={17} className="text-amber-400" />
+                )}
+                <h3>Wi-Fi &amp; Network Connection</h3>
+              </div>
+              <p className="text-xs text-zinc-400 font-mono-tabular">
+                {netSnapshot.online ? 'Connected' : 'Offline'} · {netSnapshot.type}
+                {netSnapshot.effectiveType ? ` (${netSnapshot.effectiveType})` : ''}
+                {netSnapshot.downlinkMbps !== null ? ` · ${netSnapshot.downlinkMbps} Mbps` : ''}
+                {netSnapshot.rttMs !== null ? ` · ${netSnapshot.rttMs} ms` : ''}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={netTesting}
+              onClick={handleTestWifiConnection}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white whitespace-nowrap self-start sm:self-auto disabled:opacity-60"
+            >
+              <RefreshCw size={14} className={netTesting ? 'animate-spin text-[var(--accent-hex)]' : 'text-[var(--accent-hex)]'} />
+              <span>{netTesting ? 'Testing...' : 'Test Connection'}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={wifiNameInput}
+              onChange={(e) => setWifiNameInput(e.target.value)}
+              placeholder="Wi-Fi network label (e.g. Home Fiber 5G)"
+              maxLength={80}
+              className="flex-1 h-10 px-3.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[var(--accent-hex)]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const cleaned = wifiNameInput.trim();
+                onUpdateTvPrefs({ wifiNetworkName: cleaned });
+                setNetTestMessage(cleaned ? `Saved Wi-Fi network label "${cleaned}".` : 'Cleared Wi-Fi network label.');
+              }}
+              className="px-4 h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-semibold text-white whitespace-nowrap shrink-0"
+            >
+              Save Wi-Fi Name
+            </button>
+          </div>
+
+          {netTestMessage && (
+            <p className="text-xs text-zinc-300">{netTestMessage}</p>
+          )}
         </div>
       </section>
 
