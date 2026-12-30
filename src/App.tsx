@@ -1866,7 +1866,7 @@ export default function App() {
         {/* Main Viewport */}
         <div className="flex-1 lg:pl-72 flex flex-col min-w-0">
           {/* Clean Top Bar (3 zones) */}
-          <header className="sticky top-0 z-20 glass-panel border-b border-white/[0.07] px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+          <header className="sticky top-0 z-20 glass-panel border-b border-white/[0.07] px-3 sm:px-6 lg:px-8 min-[1920px]:px-10 min-[3200px]:px-14 h-16 flex items-center justify-between gap-3 sm:gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
@@ -1894,7 +1894,7 @@ export default function App() {
             </div>
 
             {/* Quick Inline Search on Tablet & Desktop */}
-            <form onSubmit={handleSearch} className="hidden sm:flex items-center relative w-48 md:w-72 lg:w-80">
+            <form onSubmit={handleSearch} className="hidden sm:flex items-center relative w-44 md:w-64 lg:w-72 xl:w-80 min-[1920px]:w-96">
               <Search size={15} className="absolute left-3.5 text-zinc-400 pointer-events-none" />
               <input
                 type="search"
@@ -1923,7 +1923,7 @@ export default function App() {
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 top-12 w-80 glass-elevated rounded-2xl p-3 shadow-2xl z-30 space-y-2">
+                <div className="absolute right-0 top-12 w-[min(20rem,calc(100vw-1.5rem))] glass-elevated rounded-2xl p-3 shadow-2xl z-30 space-y-2">
                   <div className="flex items-center justify-between px-1 pb-2 border-b border-white/[0.08]">
                     <span className="text-xs font-semibold text-white">New Release Alerts</span>
                     <button
@@ -1979,19 +1979,19 @@ export default function App() {
           />
 
           {/* Main Content Scroll Area */}
-          <main className={`flex-1 px-4 sm:px-8 py-6 ${currentTrack ? 'pb-28' : 'pb-12'}`}>
+          <main className={`flex-1 px-3 sm:px-6 lg:px-8 min-[1920px]:px-10 min-[3200px]:px-14 py-5 sm:py-6 min-[1920px]:py-8 ${currentTrack ? 'pb-28 sm:pb-24' : 'pb-12'}`}>
             {/* HOME SECTION */}
             {activeSection === 'home' && (
-              <div className="space-y-10 max-w-7xl mx-auto">
+              <div className="space-y-8 sm:space-y-10 max-w-7xl min-[1920px]:max-w-[1580px] min-[2560px]:max-w-none mx-auto">
                 {/* Studio Hero */}
-                <section className="relative rounded-2xl overflow-hidden border border-white/[0.09] min-h-[260px] flex items-end">
+                <section className="relative rounded-2xl overflow-hidden border border-white/[0.09] min-h-[240px] sm:min-h-[280px] min-[1920px]:min-h-[340px] flex items-end">
                   <img
                     src={BRAND_ASSETS.heroStudio}
                     alt="Dreamly5 Audio Mastering Studio"
                     className="absolute inset-0 w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black via-black/70 to-black/25" />
-                  <div className="relative z-10 p-6 sm:p-8 w-full flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+                  <div className="relative z-10 p-5 sm:p-8 min-[1920px]:p-10 w-full flex flex-col sm:flex-row sm:items-end justify-between gap-5 sm:gap-6">
                     <div className="space-y-2 max-w-2xl">
                       <p className="text-xs font-mono-tabular text-[var(--accent-hex)]">
                         {qualityLabel} · 10-Band Studio EQ · Synced Lyrics
@@ -2058,7 +2058,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2 sm:gap-2.5">
                     {REGIONAL_LANGUAGES.map((lang) => {
                       const active = settings.musicLanguages.includes(lang.id);
                       return (
@@ -2203,13 +2203,13 @@ export default function App() {
                   </div>
 
                   {homeLoading ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-4">
-                      {Array.from({ length: 5 }).map((_, i) => (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1920px]:grid-cols-6 gap-3 sm:gap-4">
+                      {Array.from({ length: 6 }).map((_, i) => (
                         <div key={i} className="aspect-square rounded-2xl bg-white/[0.04] animate-pulse" />
                       ))}
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1920px]:grid-cols-6 gap-3 sm:gap-4">
                       {homeData.trending.slice(0, 10).map((item) => (
                         <button
                           key={item.id}
@@ -2252,7 +2252,7 @@ export default function App() {
                         <ChevronRight size={14} />
                       </button>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 min-[1920px]:grid-cols-7 gap-3 sm:gap-4">
                       {homeData.playlists.map((pl) => (
                         <button
                           key={pl.id}
@@ -2277,7 +2277,7 @@ export default function App() {
                 {homeData.albums.length > 0 && (
                   <section className="space-y-4">
                     <h2 className="font-display text-xl font-bold text-white">New Albums</h2>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1920px]:grid-cols-6 gap-3 sm:gap-4">
                       {homeData.albums.slice(0, 10).map((alb) => (
                         <button
                           key={alb.id}
@@ -2384,7 +2384,7 @@ export default function App() {
 
             {/* DISCOVER & REGIONAL COLLECTIONS */}
             {activeSection === 'discover' && (
-              <div className="space-y-8 max-w-7xl mx-auto">
+              <div className="space-y-8 max-w-7xl min-[1920px]:max-w-[1580px] min-[2560px]:max-w-none mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                   <div>
                     <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
@@ -2401,7 +2401,7 @@ export default function App() {
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                     Regional Collections
                   </h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
                     {REGIONAL_LANGUAGES.map((lang) => (
                       <button
                         key={lang.id}
@@ -2452,7 +2452,7 @@ export default function App() {
                     {searchResults.albums.length > 0 && (
                       <section className="space-y-3">
                         <h2 className="font-display text-xl font-bold text-white">Albums</h2>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1920px]:grid-cols-6 gap-3 sm:gap-4">
                           {searchResults.albums.map((alb) => (
                             <button
                               key={alb.id}
@@ -2472,7 +2472,7 @@ export default function App() {
                     {searchResults.playlists.length > 0 && (
                       <section className="space-y-3">
                         <h2 className="font-display text-xl font-bold text-white">Playlists</h2>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1920px]:grid-cols-6 gap-3 sm:gap-4">
                           {searchResults.playlists.map((pl) => (
                             <button
                               key={pl.id}
@@ -2492,7 +2492,7 @@ export default function App() {
                 ) : (
                   <section className="space-y-4">
                     <h2 className="font-display text-xl font-bold text-white">Top Charts &amp; Albums</h2>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1920px]:grid-cols-6 gap-3 sm:gap-4">
                       {[...homeData.charts, ...homeData.albums].slice(0, 15).map((item) => (
                         <button
                           key={item.id}
@@ -2517,7 +2517,7 @@ export default function App() {
 
             {/* NEW RELEASES (Tamil, Malayalam, Telugu, Kannada, Hindi, English) */}
             {activeSection === 'new-releases' && (
-              <div className="space-y-8 max-w-7xl mx-auto">
+              <div className="space-y-8 max-w-7xl min-[1920px]:max-w-[1580px] min-[2560px]:max-w-none mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                   <div>
                     <h1 className="font-display text-2xl sm:text-3xl font-bold text-white flex items-center gap-2.5">
@@ -2589,7 +2589,7 @@ export default function App() {
                         <h2 className="font-display text-xl font-bold text-white capitalize">
                           New {selectedLang} Albums &amp; Soundtracks
                         </h2>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1920px]:grid-cols-6 gap-3 sm:gap-4">
                           {newReleasesData.albums.map((alb) => (
                             <button
                               key={alb.id}
@@ -2616,7 +2616,7 @@ export default function App() {
 
             {/* PLAYLISTS (Regional Languages + All-in-1 Create Playlist + Cloud Synced) */}
             {activeSection === 'playlists' && (
-              <div className="space-y-8 max-w-6xl mx-auto">
+              <div className="space-y-8 max-w-6xl min-[1920px]:max-w-[1580px] min-[2560px]:max-w-none mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                   <div>
                     <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
@@ -2925,7 +2925,7 @@ export default function App() {
                       </div>
 
                       {regionalPlaylistsLoading ? (
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 min-[1920px]:grid-cols-7 gap-3 sm:gap-4">
                           {Array.from({ length: 12 }).map((_, idx) => (
                             <div key={idx} className="aspect-square rounded-2xl bg-white/[0.04] animate-pulse" />
                           ))}
@@ -2939,7 +2939,7 @@ export default function App() {
                         </div>
                       ) : (
                         <>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 min-[1920px]:grid-cols-7 gap-3 sm:gap-4">
                             {regionalPlaylists.map((pl) => {
                               const saving = savingCuratedId === pl.id;
                               return (
@@ -3031,7 +3031,7 @@ export default function App() {
 
             {/* OFFLINE & LOSSLESS */}
             {activeSection === 'offline' && (
-              <div className="space-y-8 max-w-6xl mx-auto">
+              <div className="space-y-8 max-w-6xl min-[1920px]:max-w-[1580px] min-[2560px]:max-w-none mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                   <div>
                     <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
@@ -3068,7 +3068,7 @@ export default function App() {
                       Active: {DOWNLOAD_QUALITY_OPTIONS.find((d) => d.id === (settings.downloadQuality || 'mp3-320'))?.label}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
                     {DOWNLOAD_QUALITY_OPTIONS.map((opt) => {
                       const active = (settings.downloadQuality || 'mp3-320') === opt.id;
                       return (
@@ -3151,7 +3151,7 @@ export default function App() {
 
             {/* RECENTLY PLAYED & FAVORITES */}
             {activeSection === 'recently-played' && (
-              <div className="space-y-10 max-w-6xl mx-auto">
+              <div className="space-y-10 max-w-6xl min-[1920px]:max-w-[1580px] min-[2560px]:max-w-none mx-auto">
                 <div>
                   <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
                     Recently Played &amp; Favorites

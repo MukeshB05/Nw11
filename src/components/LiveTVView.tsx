@@ -104,12 +104,12 @@ export function LiveTVView({
       aria-label="Dreamly5 Live TV Full Screen"
     >
       {/* Compact Top Control Bar */}
-      <header className="h-12 shrink-0 px-3 sm:px-5 bg-zinc-950/90 backdrop-blur-md border-b border-white/[0.08] flex items-center justify-between gap-2 sm:gap-3">
+      <header className="h-12 min-[1920px]:h-14 shrink-0 px-3 sm:px-5 min-[1920px]:px-8 min-[3200px]:px-12 bg-zinc-950/90 backdrop-blur-md border-b border-white/[0.08] flex items-center justify-between gap-2 sm:gap-3">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 min-h-8 px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
           >
             <ArrowLeft size={15} />
             <span>Exit</span>

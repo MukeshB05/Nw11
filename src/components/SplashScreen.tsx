@@ -454,7 +454,7 @@ export function SplashScreen({
       </div>
 
       {/* Top Studio Header & Sound Control */}
-      <header className="relative z-20 w-full max-w-4xl flex items-center justify-between gap-3 pt-1">
+      <header className="relative z-20 w-full max-w-4xl min-[1920px]:max-w-6xl min-[2560px]:max-w-none min-[3200px]:px-6 flex items-center justify-between gap-3 pt-1">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className="w-2 h-2 rounded-full shrink-0"
@@ -477,7 +477,7 @@ export function SplashScreen({
               ? 'Mute intro soundtrack'
               : 'Play intro soundtrack'
           }
-          className={`min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+          className={`min-h-11 px-3.5 sm:px-4 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
             audioStatus === 'playing' && !isSongPlaying
               ? 'border-cyan-400/50 bg-white/[0.08] text-white'
               : 'border-white/[0.15] bg-white/[0.05] text-zinc-200 hover:text-white hover:bg-white/[0.1]'
@@ -498,7 +498,7 @@ export function SplashScreen({
       </header>
 
       {/* Center Transition Stage: Phase 1 (0-3s Logo) <-> Phase 2 (3-7s Welcome Screen) */}
-      <main className="relative z-10 flex-1 w-full max-w-2xl flex items-center justify-center my-2">
+      <main className="relative z-10 flex-1 w-full max-w-2xl min-[1920px]:max-w-4xl flex items-center justify-center my-2">
         {/* PHASE 1: 0–3 SECONDS — Dreamly5 3D Holographic Logo Animation */}
         <section
           aria-hidden={phase !== 'logo'}
@@ -509,7 +509,7 @@ export function SplashScreen({
           }`}
         >
           {/* 3D Holographic Rings + Emblem */}
-          <div className="relative flex items-center justify-center w-52 h-52 sm:w-64 sm:h-64 md:w-72 md:h-72">
+          <div className="relative flex items-center justify-center w-44 h-44 sm:w-64 sm:h-64 md:w-72 md:h-72 min-[1920px]:w-80 min-[1920px]:h-80">
             {/* Outer Holographic Ring (Purple -> Cyan -> Pink -> Blue) */}
             <div
               className="absolute inset-0 rounded-full p-[2px] splash-holo-spin opacity-90"
@@ -552,7 +552,7 @@ export function SplashScreen({
             {/* 3D Floating Holographic Center Crest */}
             <div className="relative splash-3d-float">
               <div
-                className="relative w-28 h-28 sm:w-32 sm:h-32 md:w-36 md:h-36 rounded-3xl p-[2.5px] overflow-hidden"
+                className="relative w-24 h-24 sm:w-32 sm:h-32 md:w-36 md:h-36 min-[1920px]:w-40 min-[1920px]:h-40 rounded-3xl p-[2.5px] overflow-hidden"
                 style={{
                   background:
                     'linear-gradient(135deg, #a855f7 0%, #22d3ee 34%, #ec4899 68%, #3b82f6 100%)',
@@ -599,7 +599,7 @@ export function SplashScreen({
           </div>
 
           {/* Logo Bottom Title & Description */}
-          <div className="relative mt-4 sm:mt-6 flex flex-col items-center space-y-2.5 max-w-lg w-full">
+          <div className="relative mt-4 sm:mt-6 flex flex-col items-center space-y-2.5 max-w-lg min-[1920px]:max-w-2xl w-full">
             <div className="relative inline-flex flex-col items-center overflow-hidden px-2 py-1">
               <h1
                 className="font-display font-extrabold text-lg sm:text-2xl md:text-[26px] leading-snug tracking-tight text-transparent splash-holo-text drop-shadow-[0_0_22px_rgba(168,85,247,0.45)]"
@@ -660,7 +660,7 @@ export function SplashScreen({
           }`}
         >
           {/* 360° Rotating Holographic Rings + Animated Photo Border */}
-          <div className="relative flex items-center justify-center w-48 h-48 sm:w-60 sm:h-60 md:w-64 md:h-64 shrink-0">
+          <div className="relative flex items-center justify-center w-44 h-44 sm:w-60 sm:h-60 md:w-64 md:h-64 min-[1920px]:w-72 min-[1920px]:h-72 shrink-0">
             {/* Outer 360° Holographic Orbital Ring */}
             <div
               className="absolute inset-0 rounded-full p-[2.5px] splash-holo-spin"
@@ -692,7 +692,7 @@ export function SplashScreen({
             <div className="absolute inset-7 sm:inset-8 rounded-full border border-dashed border-purple-400/50 splash-holo-spin-fast" />
 
             {/* Animated Conic Photo Border + Circular Admin Portrait */}
-            <div className="relative w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 rounded-full p-[3.5px] flex items-center justify-center">
+            <div className="relative w-24 h-24 sm:w-36 sm:h-36 md:w-40 md:h-40 min-[1920px]:w-44 min-[1920px]:h-44 rounded-full p-[3.5px] flex items-center justify-center">
               {/* Rotating Holographic Border Layer */}
               <div
                 aria-hidden="true"
@@ -756,13 +756,13 @@ export function SplashScreen({
       </main>
 
       {/* Bottom Bar: TAP TO SKIP Action */}
-      <footer className="relative z-20 w-full max-w-md flex flex-col items-center gap-2 pb-1">
+      <footer className="relative z-20 w-full max-w-md min-[1920px]:max-w-xl flex flex-col items-center gap-2 pb-1">
         <button
           type="button"
           data-splash-control="true"
           disabled={exiting}
           onClick={handleSkip}
-          className="min-h-[44px] px-7 py-2.5 rounded-xl border border-cyan-400/45 bg-white/[0.08] hover:bg-white/[0.14] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.18em] uppercase inline-flex items-center gap-2.5 transition-all active:scale-[0.98] whitespace-nowrap shadow-[0_0_24px_rgba(168,85,247,0.32)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
+          className="min-h-11 px-7 py-2.5 rounded-xl border border-cyan-400/45 bg-white/[0.08] hover:bg-white/[0.14] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.18em] uppercase inline-flex items-center gap-2.5 transition-all active:scale-[0.98] whitespace-nowrap shadow-[0_0_24px_rgba(168,85,247,0.32)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
         >
           <span>TAP TO SKIP</span>
           <FastForward size={15} className="text-cyan-300 shrink-0" />

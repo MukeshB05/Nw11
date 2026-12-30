@@ -26,6 +26,62 @@
     font-family: 'JetBrains Mono', monospace;
     font-variant-numeric: tabular-nums;
   }
+
+  /* High-contrast remote / keyboard focus rings across Desktop & Smart TV */
+  :is(button, a, input, select, textarea, [tabindex="0"]):focus-visible {
+    outline: 2px solid var(--accent-hex);
+    outline-offset: 2px;
+  }
+
+  /* Large QHD / Ultrawide displays (2560px+) */
+  @media (min-width: 2560px) and (min-height: 1200px) {
+    html {
+      font-size: 20px;
+    }
+
+    svg.lucide {
+      transform: scale(1.22);
+      transform-origin: center;
+    }
+  }
+
+  /* 4K Smart TV (3840 x 2160) — proportional 10-foot UI scale with remote focus clarity */
+  @media (min-width: 3200px) and (min-height: 1600px) {
+    html {
+      font-size: 28px;
+    }
+
+    svg.lucide {
+      transform: scale(1.55);
+      transform-origin: center;
+    }
+
+    :is(button, a, input, select, textarea, [tabindex="0"]):focus-visible {
+      outline: 4px solid var(--accent-hex);
+      outline-offset: 4px;
+    }
+
+    input[type="range"].studio-slider::-webkit-slider-thumb,
+    input[type="range"].volume-slider::-webkit-slider-thumb,
+    input[type="range"].seek-slider::-webkit-slider-thumb {
+      width: 26px;
+      height: 26px;
+      border-width: 3px;
+    }
+
+    input[type="range"].studio-slider::-moz-range-thumb,
+    input[type="range"].volume-slider::-moz-range-thumb,
+    input[type="range"].seek-slider::-moz-range-thumb {
+      width: 26px;
+      height: 26px;
+      border-width: 3px;
+    }
+
+    input[type="range"].volume-slider,
+    input[type="range"].seek-slider {
+      height: 10px;
+    }
+  }
 }
 
 .glass-panel {

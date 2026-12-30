@@ -496,11 +496,11 @@ export function FullPlayer({
       <div className="absolute inset-0 bg-black/25 pointer-events-none" />
 
       {/* Top Header with AUDIO | VIDEO Toggle and Center View Switcher */}
-      <header className="relative z-20 flex items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 border-b border-white/[0.07] shrink-0">
+      <header className="relative z-20 flex items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 min-[1920px]:px-10 min-[3200px]:px-14 py-2.5 sm:py-3.5 border-b border-white/[0.07] shrink-0">
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex items-center gap-1 text-xs sm:text-sm font-medium text-zinc-300 hover:text-white min-h-[38px] shrink-0"
+          className="inline-flex items-center gap-1 text-xs sm:text-sm font-medium text-zinc-300 hover:text-white min-h-10 shrink-0"
         >
           <ChevronDown size={19} />
           <span>Minimize</span>
@@ -788,8 +788,8 @@ export function FullPlayer({
       {/* Main Stage */}
       {isVideoView ? (
         /* VIDEO MODE — Widescreen Official Music Video + Synchronized Playback Controls */
-        <div className="relative z-10 flex-1 overflow-y-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-4 flex flex-col items-center justify-center">
-          <div className="w-full max-w-4xl mx-auto flex flex-col items-center space-y-3 sm:space-y-3.5 landscape:space-y-2">
+        <div className="relative z-10 flex-1 overflow-y-auto px-3 sm:px-6 lg:px-8 min-[1920px]:px-10 min-[3200px]:px-14 py-2.5 sm:py-4 flex flex-col items-center justify-center">
+          <div className="w-full max-w-4xl min-[1920px]:max-w-5xl min-[2560px]:max-w-6xl mx-auto flex flex-col items-center space-y-3 sm:space-y-3.5 landscape:space-y-2">
             <MusicVideoPlayer
               ref={videoPlayerRef}
               track={track}
@@ -887,11 +887,11 @@ export function FullPlayer({
             </div>
 
             {/* Synchronized Transport Controls */}
-            <div className="w-full max-w-[340px] mx-auto flex items-center justify-between pt-0.5">
+            <div className="w-full max-w-sm mx-auto flex items-center justify-between pt-0.5">
               <button
                 type="button"
                 onClick={onToggleShuffle}
-                className={`min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl transition-colors ${
+                className={`min-h-11 min-w-11 flex items-center justify-center rounded-xl transition-colors ${
                   shuffle ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                 }`}
                 aria-label="Toggle shuffle"
@@ -902,7 +902,7 @@ export function FullPlayer({
               <button
                 type="button"
                 onClick={onPrev}
-                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
                 aria-label="Previous track"
               >
                 <SkipBack size={22} />
@@ -920,7 +920,7 @@ export function FullPlayer({
               <button
                 type="button"
                 onClick={onNext}
-                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
                 aria-label="Next track"
               >
                 <SkipForward size={22} />
@@ -929,7 +929,7 @@ export function FullPlayer({
               <button
                 type="button"
                 onClick={onCycleRepeat}
-                className={`min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl transition-colors relative ${
+                className={`min-h-11 min-w-11 flex items-center justify-center rounded-xl transition-colors relative ${
                   repeatMode !== 'off' ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                 }`}
                 aria-label={`Repeat mode: ${repeatMode}`}
@@ -951,10 +951,10 @@ export function FullPlayer({
         </div>
       ) : viewMode === 'cover' ? (
         /* COVER MODE — Centered Artwork & Controls without center volume clutter */
-        <div className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 py-2.5 sm:py-4 flex flex-col items-center justify-center">
-          <div className="w-full max-w-xl mx-auto flex flex-col items-center space-y-3 sm:space-y-3.5">
+        <div className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-8 min-[1920px]:px-10 min-[3200px]:px-14 py-2.5 sm:py-4 flex flex-col items-center justify-center">
+          <div className="w-full max-w-xl min-[1920px]:max-w-2xl min-[2560px]:max-w-3xl mx-auto flex flex-col items-center space-y-3 sm:space-y-3.5">
             <div
-              className="w-[min(82vw,44dvh)] h-[min(82vw,44dvh)] sm:w-[min(390px,48dvh)] sm:h-[min(390px,48dvh)] md:w-[min(430px,50dvh)] md:h-[min(430px,50dvh)] lg:w-[min(460px,52dvh)] lg:h-[min(460px,52dvh)] xl:w-[min(500px,54dvh)] xl:h-[min(500px,54dvh)] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden ring-1 ring-white/20 shrink-0 transition-shadow duration-700"
+              className="w-[min(80vw,42dvh)] h-[min(80vw,42dvh)] sm:w-[min(390px,46dvh)] sm:h-[min(390px,46dvh)] md:w-[min(430px,48dvh)] md:h-[min(430px,48dvh)] lg:w-[min(460px,48dvh)] lg:h-[min(460px,48dvh)] xl:w-[min(500px,52dvh)] xl:h-[min(500px,52dvh)] min-[2560px]:w-[min(36rem,50dvh)] min-[2560px]:h-[min(36rem,50dvh)] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden ring-1 ring-white/20 shrink-0 transition-shadow duration-700"
               style={{
                 boxShadow: rgbCoverBackground
                   ? `0 28px 72px -12px rgba(${glowRgbStr}, 0.52), 0 14px 32px -8px rgba(0, 0, 0, 0.72)`
@@ -965,7 +965,7 @@ export function FullPlayer({
             </div>
 
             {/* Live Frequency Spectrum */}
-            <div className="w-full max-w-[380px] mx-auto">
+            <div className="w-full max-w-sm mx-auto">
               <canvas ref={canvasRef} width={380} height={26} className="w-full h-5 sm:h-6" />
             </div>
 
@@ -1010,7 +1010,7 @@ export function FullPlayer({
             </div>
 
             {/* Seekbar */}
-            <div className="w-full max-w-[380px] mx-auto space-y-1.5 pt-1">
+            <div className="w-full max-w-sm mx-auto space-y-1.5 pt-1">
               <input
                 type="range"
                 min={0}
@@ -1031,11 +1031,11 @@ export function FullPlayer({
             </div>
 
             {/* Centered Transport Controls (No Center Volume Button) */}
-            <div className="w-full max-w-[340px] mx-auto flex items-center justify-between pt-1">
+            <div className="w-full max-w-sm mx-auto flex items-center justify-between pt-1">
               <button
                 type="button"
                 onClick={onToggleShuffle}
-                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors ${
+                className={`min-h-11 min-w-11 flex items-center justify-center rounded-xl transition-colors ${
                   shuffle ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                 }`}
                 aria-label="Toggle shuffle"
@@ -1046,7 +1046,7 @@ export function FullPlayer({
               <button
                 type="button"
                 onClick={onPrev}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
                 aria-label="Previous track"
               >
                 <SkipBack size={23} />
@@ -1064,7 +1064,7 @@ export function FullPlayer({
               <button
                 type="button"
                 onClick={onNext}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                className="min-h-11 min-w-11 flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
                 aria-label="Next track"
               >
                 <SkipForward size={23} />
@@ -1073,7 +1073,7 @@ export function FullPlayer({
               <button
                 type="button"
                 onClick={onCycleRepeat}
-                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl transition-colors relative ${
+                className={`min-h-11 min-w-11 flex items-center justify-center rounded-xl transition-colors relative ${
                   repeatMode !== 'off' ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                 }`}
                 aria-label={`Repeat mode: ${repeatMode}`}
@@ -1095,7 +1095,7 @@ export function FullPlayer({
         </div>
       ) : (
         /* LYRICS OR UP NEXT MODE — Centered Lyrics / Queue + Compact Bottom Playback Bar */
-        <div className="relative z-10 flex-1 flex flex-col min-h-0 px-4 sm:px-6 lg:px-8 pt-3 pb-4 max-w-4xl w-full mx-auto gap-3">
+        <div className="relative z-10 flex-1 flex flex-col min-h-0 px-4 sm:px-6 lg:px-8 min-[1920px]:px-10 min-[3200px]:px-14 pt-3 pb-4 max-w-4xl min-[1920px]:max-w-5xl min-[2560px]:max-w-6xl w-full mx-auto gap-3">
           {/* Main Centered Panel */}
           <div className="flex-1 min-h-0 glass-panel rounded-2xl flex flex-col overflow-hidden">
             {/* Compact Track Strip + Sync Calibration / Auto-Scroll / LRCLIB Search */}
@@ -1440,7 +1440,7 @@ export function FullPlayer({
                 <button
                   type="button"
                   onClick={onToggleShuffle}
-                  className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl transition-colors ${
+                  className={`min-h-10 min-w-10 flex items-center justify-center rounded-xl transition-colors ${
                     shuffle ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                   }`}
                   aria-label="Toggle shuffle"
@@ -1451,7 +1451,7 @@ export function FullPlayer({
                 <button
                   type="button"
                   onClick={onPrev}
-                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                  className="min-h-10 min-w-10 flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
                   aria-label="Previous track"
                 >
                   <SkipBack size={20} />
@@ -1469,7 +1469,7 @@ export function FullPlayer({
                 <button
                   type="button"
                   onClick={onNext}
-                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
+                  className="min-h-10 min-w-10 flex items-center justify-center rounded-xl text-zinc-200 hover:text-white"
                   aria-label="Next track"
                 >
                   <SkipForward size={20} />
@@ -1478,7 +1478,7 @@ export function FullPlayer({
                 <button
                   type="button"
                   onClick={onCycleRepeat}
-                  className={`min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl transition-colors relative ${
+                  className={`min-h-10 min-w-10 flex items-center justify-center rounded-xl transition-colors relative ${
                     repeatMode !== 'off' ? 'text-[var(--accent-hex)]' : 'text-zinc-400 hover:text-white'
                   }`}
                   aria-label={`Repeat mode: ${repeatMode}`}

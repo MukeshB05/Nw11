@@ -37,10 +37,10 @@ export function NetworkNotification({
         <div
           role={status === 'restored' ? 'status' : 'alert'}
           aria-live="polite"
-          className="px-4 sm:px-8 pt-3"
+          className="px-3 sm:px-6 lg:px-8 min-[1920px]:px-10 min-[3200px]:px-14 pt-3"
         >
           <div
-            className={`max-w-7xl mx-auto rounded-2xl p-4 sm:p-5 border shadow-xl transition-all ${
+            className={`max-w-7xl min-[1920px]:max-w-[1580px] min-[2560px]:max-w-none mx-auto rounded-2xl p-4 sm:p-5 border shadow-xl transition-all ${
               status === 'restored'
                 ? 'glass-elevated border-emerald-500/35 bg-emerald-950/30'
                 : status === 'offline'
@@ -94,7 +94,7 @@ export function NetworkNotification({
                   <button
                     type="button"
                     onClick={onOpenOfflineLibrary}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs inline-flex items-center gap-2 hover:opacity-95 transition-opacity whitespace-nowrap"
+                    className="min-h-11 px-4 py-2 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs inline-flex items-center gap-2 hover:opacity-95 transition-opacity whitespace-nowrap"
                   >
                     <HardDriveDownload size={15} />
                     <span>Open Offline &amp; Lossless Library</span>
@@ -106,7 +106,7 @@ export function NetworkNotification({
                     type="button"
                     disabled={retrying}
                     onClick={onRetryConnection}
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs font-medium text-white inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 whitespace-nowrap"
+                    className="min-h-11 px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.12] text-xs font-medium text-white inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 whitespace-nowrap"
                   >
                     <RefreshCw size={14} className={retrying ? 'animate-spin' : ''} />
                     <span>{retrying ? 'Checking...' : 'Retry'}</span>
@@ -117,7 +117,7 @@ export function NetworkNotification({
                   type="button"
                   onClick={onDismissBanner}
                   aria-label="Dismiss network notification"
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 hover:text-white transition-colors"
+                  className="min-h-11 min-w-11 flex items-center justify-center rounded-xl bg-white/[0.05] hover:bg-white/[0.12] text-zinc-300 hover:text-white transition-colors"
                 >
                   <X size={16} />
                 </button>
@@ -159,7 +159,7 @@ export function NetworkNotification({
                 type="button"
                 onClick={onCloseOfflinePrompt}
                 aria-label="Close offline prompt"
-                className="min-h-[44px] min-w-[44px] -mr-2 -mt-2 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.08]"
+                className="min-h-11 min-w-11 -mr-2 -mt-2 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.08]"
               >
                 <X size={18} />
               </button>
@@ -191,7 +191,7 @@ export function NetworkNotification({
                   onCloseOfflinePrompt();
                   onOpenOfflineLibrary();
                 }}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity"
+                className="flex-1 min-h-11 px-4 py-2.5 rounded-xl bg-[var(--accent-hex)] text-zinc-950 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 hover:opacity-95 transition-opacity"
               >
                 <HardDriveDownload size={16} />
                 <span>Open Offline &amp; Lossless Library</span>
@@ -200,7 +200,7 @@ export function NetworkNotification({
               <button
                 type="button"
                 onClick={onCloseOfflinePrompt}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.1] text-xs sm:text-sm font-medium text-zinc-200 transition-colors"
+                className="min-h-11 px-4 py-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.1] text-xs sm:text-sm font-medium text-zinc-200 transition-colors"
               >
                 Stay Here
               </button>

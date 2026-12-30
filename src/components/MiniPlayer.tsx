@@ -90,17 +90,17 @@ export function MiniPlayer({
         />
       </div>
 
-      <div className="px-2.5 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3.5 max-w-7xl mx-auto">
+      <div className="px-2.5 sm:px-4 lg:px-6 min-[1920px]:px-10 min-[3200px]:px-14 py-2 sm:py-2.5 flex items-center justify-between gap-1.5 sm:gap-3.5 max-w-7xl min-[1920px]:max-w-[1580px] min-[2560px]:max-w-none mx-auto">
         {/* Track Info - Click to expand Full Player */}
         <button
           type="button"
           onClick={onExpand}
-          className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 text-left group min-h-[44px]"
+          className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 text-left group min-h-11"
         >
           <ArtworkImage
             src={track.artworkSmall || track.artwork}
             alt={track.title}
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg ring-1 ring-white/15 shrink-0"
+            className="w-9 h-9 sm:w-11 sm:h-11 rounded-lg ring-1 ring-white/15 shrink-0"
             iconSize={18}
           />
           <div className="min-w-0 flex-1">
@@ -141,7 +141,7 @@ export function MiniPlayer({
           <button
             type="button"
             onClick={onPrev}
-            className="min-w-[38px] min-h-[38px] sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="w-9 h-9 flex items-center justify-center rounded-xl text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors"
             aria-label="Previous track"
           >
             <SkipBack size={17} className="sm:w-[18px] sm:h-[18px]" />
@@ -159,7 +159,7 @@ export function MiniPlayer({
           <button
             type="button"
             onClick={onNext}
-            className="min-w-[38px] min-h-[38px] sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="w-9 h-9 flex items-center justify-center rounded-xl text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors"
             aria-label="Next track"
           >
             <SkipForward size={17} className="sm:w-[18px] sm:h-[18px]" />
@@ -170,7 +170,7 @@ export function MiniPlayer({
             <button
               type="button"
               onClick={handleMuteToggle}
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-zinc-300 hover:text-white"
+              className="w-9 h-9 flex items-center justify-center rounded-lg text-zinc-300 hover:text-white"
               aria-label={volume === 0 ? 'Unmute' : 'Mute'}
               title={volume === 0 ? 'Unmute' : 'Mute'}
             >
@@ -186,15 +186,15 @@ export function MiniPlayer({
               style={{
                 background: `linear-gradient(to right, var(--accent-hex) ${volPct}%, rgba(255,255,255,0.2) ${volPct}%)`,
               }}
-              className="w-20 md:w-24 lg:w-28 volume-slider"
+              className="w-20 md:w-24 lg:w-28 min-[1920px]:w-36 volume-slider"
               aria-label="Volume"
             />
-            <span className="hidden xl:inline-block text-[11px] font-mono-tabular text-zinc-400 w-8 text-right">
+            <span className="hidden xl:inline-block text-[11px] font-mono-tabular text-zinc-400 w-9 text-right">
               {volPct}%
             </span>
           </div>
 
-          <span className="hidden md:inline-block text-xs font-mono-tabular text-zinc-400 ml-1 w-22 lg:w-24 text-right">
+          <span className="hidden md:inline-block text-xs font-mono-tabular text-zinc-400 ml-1 w-24 text-right whitespace-nowrap">
             {formatTime(currentTime)} / {formatTime(duration)}
           </span>
 
@@ -202,7 +202,7 @@ export function MiniPlayer({
             <button
               type="button"
               onClick={onWatchVideo}
-              className={`min-w-[38px] min-h-[38px] px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-w-9 h-9 px-2 sm:px-2.5 flex items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors whitespace-nowrap ${
                 mediaMode === 'video'
                   ? 'border-[var(--accent-hex)]/50 bg-[rgba(var(--accent-rgb),0.16)] text-[var(--accent-hex)]'
                   : 'border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:text-white hover:bg-white/[0.08]'
@@ -219,7 +219,7 @@ export function MiniPlayer({
             <button
               type="button"
               onClick={onToggleFloating}
-              className="hidden sm:flex min-w-[38px] min-h-[38px] items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
+              className="hidden sm:flex w-9 h-9 items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
               aria-label="Open floating notification mini player"
               title="Floating Mini Player"
             >
@@ -230,7 +230,7 @@ export function MiniPlayer({
           <button
             type="button"
             onClick={onExpand}
-            className="min-w-[38px] min-h-[38px] sm:w-9 sm:h-9 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
+            className="w-9 h-9 flex items-center justify-center rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
             aria-label="Open full player and lyrics"
           >
             <Maximize2 size={16} />

@@ -125,7 +125,7 @@ export function EqualizerPanel({
   const status = audioEngine.getProcessingStatus();
 
   return (
-    <div className="space-y-8 max-w-5xl">
+    <div className="space-y-8 max-w-5xl min-[1920px]:max-w-7xl min-[2560px]:max-w-none">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">

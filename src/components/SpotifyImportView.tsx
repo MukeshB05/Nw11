@@ -316,7 +316,7 @@ export function SpotifyImportView({
   const previewTracks = preview ? preview.entries.map((e) => e.track) : [];
 
   return (
-    <div className="space-y-8 max-w-4xl">
+    <div className="space-y-8 max-w-4xl min-[1920px]:max-w-6xl min-[2560px]:max-w-none">
       <div>
         <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">Spotify Import</h1>
         <p className="text-sm text-zinc-400 mt-1">
