@@ -456,6 +456,7 @@ export function FullPlayer({
           isOpen={isOpen}
           onClose={onClose}
           track={track}
+          queue={queue}
           isPlaying={isPlaying}
           currentTime={currentTime}
           duration={duration}
@@ -482,6 +483,7 @@ export function FullPlayer({
           onToggleShuffle={onToggleShuffle}
           onCycleRepeat={onCycleRepeat}
           onToggleLike={onToggleLike}
+          onPlayQueueTrack={onPlayQueueTrack}
           onRefreshLyrics={onRefreshLyrics ? () => onRefreshLyrics() : undefined}
         />
       </div>
