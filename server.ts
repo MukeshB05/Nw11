@@ -229,12 +229,13 @@ interface MusicVideoCandidate {
   channelId?: string;
   channelHandle?: string;
   officialChannel: boolean;
+  rightsHolderMatch: boolean;
   viewCount: number;
   viewCountLabel?: string;
   is4K: boolean;
   videoTag?: string;
-  videoTypeTier: number; // 2 = real video/4k/full song, 1 = lyric, 0 = audio
-  metadataTier: number;  // 2 = strong title+artist/album match, 1 = solid title match, 0 = weak
+  videoTypeTier: number; // 2 = real video/4k/1080p/hd remastered/full song, 1 = lyric, 0 = audio
+  metadataTier: number;  // 2 = strong title+album/artist/label/copyright match, 1 = solid title match, 0 = weak
   isExcluded: boolean;
   durationSec?: number;
   verifiedArtist?: boolean;
@@ -345,6 +346,55 @@ function extractFourDigitYear(raw: unknown): string {
   return m ? m[0] : '';
 }
 
+function cleanRightsHolder(raw: string): string {
+  return cleanSpaces(
+    raw
+      .replace(/[©℗]/g, ' ')
+      .replace(/\([cp]\)/gi, ' ')
+      .replace(/\b(19|20)\d{2}\b/g, ' ')
+      .replace(
+        /\b(all rights reserved|under exclusive license to|marketed by|distributed by|released by|a division of|pvt\.?\s*ltd\.?|private\s+limited|limited|ltd\.?|pvt\.?|inc\.?|llc\.?|corp\.?|llp\.?|co\.?)\b/gi,
+        ' '
+      )
+      .replace(/[^\p{L}\p{N}\s&-]/gu, ' ')
+  );
+}
+
+const GENERIC_LABEL_TOKENS = new Set([
+  'music',
+  'records',
+  'record',
+  'entertainment',
+  'entertainments',
+  'films',
+  'film',
+  'audio',
+  'audios',
+  'videos',
+  'video',
+  'media',
+  'studio',
+  'studios',
+  'india',
+  'south',
+  'network',
+  'productions',
+  'production',
+  'company',
+  'pictures',
+  'digital',
+  'official',
+  'songs',
+  'song',
+  'the',
+  'and',
+  'international',
+]);
+
+function extractDistinctiveTokens(raw: string): string[] {
+  return extractWords(cleanRightsHolder(raw)).filter((w) => !GENERIC_LABEL_TOKENS.has(w));
+}
+
 function extractWords(raw: string): string[] {
   return raw
     .toLowerCase()
@@ -355,40 +405,91 @@ function extractWords(raw: string): string[] {
 
 function detectVideoTags(titleNorm: string): {
   is4K: boolean;
+  is1080p: boolean;
+  isRemastered: boolean;
   hasVideoOfficial: boolean;
+  hasMusicVideoSongs: boolean;
+  hasMusicSong: boolean;
   hasVideoSong: boolean;
   hasFullSong: boolean;
+  hasBareVideo: boolean;
   isLyricOnly: boolean;
   isAudioOnly: boolean;
   videoTag?: string;
 } {
-  const is4K = /\b(4k|uhd|2160p|ultra\s*hd)\b/i.test(titleNorm);
-  const hasVideoOfficial = /\b(official\s+(?:music\s+|4k\s+|full\s+|hd\s+)?video|video\s+official|official\s+video\s+song|official\s+4k)\b/i.test(
-    titleNorm
-  );
-  const hasVideoSong = /\b(video\s+song|full\s+video(?:\s+song)?|music\s+video)\b/i.test(titleNorm);
-  const hasFullSong = /\b(full\s+(?:video\s+|4k\s+)?song|full\s+video)\b/i.test(titleNorm);
+  const is4K = /\b(4k|uhd|2160p|ultra\s*hd|8k|4320p)\b/i.test(titleNorm);
+  const is1080p = /\b(1080p?|full\s*hd|fhd)\b/i.test(titleNorm);
+  const isRemastered = /\b(hd\s+remastered|4k\s+remastered|remastered)\b/i.test(titleNorm);
+  const hasVideoOfficial =
+    /\b(official\s+(?:music\s+|4k\s+|1080p?\s+|full\s+|hd\s+)?video(?:\s+songs?)?|video\s+official|official\s+4k)\b/i.test(
+      titleNorm
+    );
+  const hasMusicVideoSongs = /\b(music\s+video(?:\s+songs?)?)\b/i.test(titleNorm);
+  const hasMusicSong = /\b(music\s+songs?)\b/i.test(titleNorm);
+  const hasVideoSong =
+    /\b((?:4k\s+|1080p?\s+|full\s+|hd\s+)?video\s+songs?(?:\s+4k|\s+1080p?)?|full\s+video(?:\s+songs?)?)\b/i.test(
+      titleNorm
+    );
+  const hasFullSong = /\b(full\s+(?:video\s+|4k\s+|1080p?\s+|hd\s+)?song)\b/i.test(titleNorm);
+  const hasBareVideo = /\bvideo\b/i.test(titleNorm);
 
   const isLyricOnly =
     /\b(lyric(?:al)?|lyrics)\b/i.test(titleNorm) &&
-    !/\b(video\s+song|official\s+video|music\s+video|full\s+video)\b/i.test(titleNorm);
+    !/\b(video\s+songs?|official\s+video|music\s+video|full\s+video)\b/i.test(titleNorm);
   const isAudioOnly =
     (/\b(official\s+audio|audio\s+only|full\s+audio|lyrical\s+audio|jukebox)\b/i.test(titleNorm) ||
       /\(\s*audio\s*\)|\[\s*audio\s*\]|\|\s*audio\b/i.test(titleNorm)) &&
     !hasVideoSong &&
-    !hasVideoOfficial;
+    !hasVideoOfficial &&
+    !hasMusicVideoSongs;
 
   let videoTag: string | undefined;
-  if (is4K && (hasVideoOfficial || hasVideoSong)) videoTag = 'Official 4K Video Song';
-  else if (is4K && hasFullSong) videoTag = '4K Full Song';
-  else if (is4K) videoTag = '4K Video';
-  else if (hasVideoOfficial && hasFullSong) videoTag = 'Official Full Video Song';
-  else if (hasVideoOfficial) videoTag = 'Official Video Song';
-  else if (hasVideoSong && hasFullSong) videoTag = 'Full Video Song';
-  else if (hasVideoSong) videoTag = 'Video Song';
-  else if (hasFullSong && !isAudioOnly && !isLyricOnly) videoTag = 'Full Song';
+  if (isRemastered && (hasVideoSong || hasVideoOfficial || hasMusicVideoSongs)) {
+    videoTag = is4K ? '4K Video Song | Remastered' : 'Video Song | HD Remastered';
+  } else if (is4K && hasVideoOfficial) {
+    videoTag = 'Official 4K Video Song';
+  } else if (is4K && (hasVideoSong || hasMusicVideoSongs)) {
+    videoTag = '4K Video Song';
+  } else if (is4K && hasFullSong) {
+    videoTag = '4K Full Song';
+  } else if (is4K) {
+    videoTag = '4K Video';
+  } else if (is1080p && (hasVideoSong || hasVideoOfficial)) {
+    videoTag = '1080p Video Song';
+  } else if (is1080p) {
+    videoTag = '1080p Video';
+  } else if (isRemastered) {
+    videoTag = 'HD Remastered';
+  } else if (hasVideoOfficial && hasFullSong) {
+    videoTag = 'Full Video Song';
+  } else if (hasVideoOfficial) {
+    videoTag = 'Official Video Song';
+  } else if (hasFullSong && !isAudioOnly && !isLyricOnly) {
+    videoTag = 'Full Video Song';
+  } else if (hasMusicVideoSongs) {
+    videoTag = /\bmusic\s+video\s+songs?\b/i.test(titleNorm) ? 'Music Video Song' : 'Music Video';
+  } else if (hasVideoSong) {
+    videoTag = 'Video Song';
+  } else if (hasMusicSong && !isAudioOnly && !isLyricOnly) {
+    videoTag = 'Music Song';
+  } else if (hasBareVideo && !isAudioOnly && !isLyricOnly) {
+    videoTag = 'Video';
+  }
 
-  return { is4K, hasVideoOfficial, hasVideoSong, hasFullSong, isLyricOnly, isAudioOnly, videoTag };
+  return {
+    is4K,
+    is1080p,
+    isRemastered,
+    hasVideoOfficial,
+    hasMusicVideoSongs,
+    hasMusicSong,
+    hasVideoSong,
+    hasFullSong,
+    hasBareVideo,
+    isLyricOnly,
+    isAudioOnly,
+    videoTag,
+  };
 }
 
 async function fetchYouTubeOembed(
@@ -433,6 +534,8 @@ function scoreVideoCandidate(
     title: string;
     album: string;
     artist: string;
+    label: string;
+    copyright: string;
     year: string;
     durationSec?: number;
     language?: string;
@@ -440,6 +543,7 @@ function scoreVideoCandidate(
 ): {
   score: number;
   officialChannel: boolean;
+  rightsHolderMatch: boolean;
   resolvedChannelId?: string;
   resolvedHandle?: string;
   is4K: boolean;
@@ -452,13 +556,17 @@ function scoreVideoCandidate(
   const cNorm = cand.channel.toLowerCase();
   const dNorm = (cand.description || '').toLowerCase();
   const combinedText = `${tNorm} ${cNorm} ${dNorm}`;
+  const channelText = `${cNorm} ${(cand.channelHandle || '').toLowerCase()}`;
   const targetTitleLower = target.title.toLowerCase();
 
   const qTitleWords = extractWords(target.title);
   const qAlbumWords = extractWords(target.album);
   const qArtistWords = extractWords(target.artist);
+  const qLabelTokens = extractDistinctiveTokens(target.label);
+  const qCopyrightTokens = extractDistinctiveTokens(target.copyright);
   const titleTokens = new Set(extractWords(tNorm));
   const combinedTokens = new Set(extractWords(combinedText));
+  const channelTokens = new Set(extractWords(channelText));
   const tags = detectVideoTags(tNorm);
 
   let score = 0;
@@ -470,6 +578,7 @@ function scoreVideoCandidate(
       return {
         score: -100,
         officialChannel: false,
+        rightsHolderMatch: false,
         resolvedChannelId: cand.channelId,
         resolvedHandle: cand.channelHandle,
         is4K: tags.is4K,
@@ -483,6 +592,12 @@ function scoreVideoCandidate(
     score += Math.round(titleRatio * 48);
     if (titleRatio === 1 && targetTitleLower.length >= 3 && tNorm.includes(targetTitleLower)) {
       score += 18;
+      // Bonus for "Title + tag" start pattern or "tag/Album - Title" ("Last Title") end pattern
+      const cleanT = tNorm.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+      const cleanTarget = targetTitleLower.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+      if (cleanT.startsWith(cleanTarget) || cleanT.endsWith(cleanTarget)) {
+        score += 10;
+      }
     } else if (titleRatio < 0.5) {
       score -= 35;
     }
@@ -510,6 +625,40 @@ function scoreVideoCandidate(
       score += artistHits >= 2 ? 22 : 16;
     }
   }
+
+  // Label match (channel/handle/title/description)
+  let labelMatched = false;
+  let labelChannelMatch = false;
+  if (qLabelTokens.length > 0) {
+    const chHits = qLabelTokens.filter((w) => channelTokens.has(w) || channelText.includes(w)).length;
+    const allHits = qLabelTokens.filter((w) => combinedTokens.has(w)).length;
+    if (chHits > 0 && chHits / qLabelTokens.length >= 0.5) {
+      labelMatched = true;
+      labelChannelMatch = true;
+      score += 28;
+    } else if (allHits > 0 && allHits / qLabelTokens.length >= 0.5) {
+      labelMatched = true;
+      score += 14;
+    }
+  }
+
+  // Copyright rights-holder match (channel/handle/title/description)
+  let copyrightMatched = false;
+  let copyrightChannelMatch = false;
+  if (qCopyrightTokens.length > 0) {
+    const chHits = qCopyrightTokens.filter((w) => channelTokens.has(w) || channelText.includes(w)).length;
+    const allHits = qCopyrightTokens.filter((w) => combinedTokens.has(w)).length;
+    if (chHits > 0 && chHits / qCopyrightTokens.length >= 0.5) {
+      copyrightMatched = true;
+      copyrightChannelMatch = true;
+      score += 24;
+    } else if (allHits > 0 && allHits / qCopyrightTokens.length >= 0.5) {
+      copyrightMatched = true;
+      score += 10;
+    }
+  }
+
+  const rightsHolderMatch = labelChannelMatch || copyrightChannelMatch;
 
   if (target.year && combinedText.includes(target.year)) {
     score += 12;
@@ -546,11 +695,18 @@ function scoreVideoCandidate(
     score += 14;
   }
 
-  // Video format priority: real Video Official / 4K / Video Song / Full Song & official video uploads beat Lyric / Audio
+  // Video format priority: Music Song, Music Video, Music Video songs, 4K Video Song,
+  // Video Official, Video Song, Video, Video Song 4K, 1080p, 1080 Video Song,
+  // Full Video Song, Video Song | HD Remastered
   if (tags.hasVideoOfficial) score += 30;
   if (tags.hasVideoSong) score += 26;
-  if (tags.hasFullSong) score += 18;
-  if (tags.is4K) score += 20;
+  if (tags.hasMusicVideoSongs) score += 24;
+  if (tags.hasFullSong) score += 20;
+  if (tags.hasMusicSong) score += 12;
+  if (tags.hasBareVideo && !tags.hasVideoOfficial && !tags.hasVideoSong && !tags.hasMusicVideoSongs) score += 10;
+  if (tags.is4K) score += 24;
+  if (tags.is1080p) score += 14;
+  if (tags.isRemastered) score += 18;
 
   let videoTypeTier = 2;
   if (tags.isAudioOnly) {
@@ -608,9 +764,10 @@ function scoreVideoCandidate(
     }
   }
 
-  // Strong title + artist/album check prevents unrelated viral songs from winning on views
+  // Strong title + album/artist/label/copyright check prevents unrelated viral songs from winning on views
   const metadataTier =
-    titleRatio >= 0.75 && (artistMatched || albumMatched || qArtistWords.length === 0)
+    titleRatio >= 0.75 &&
+    (artistMatched || albumMatched || labelMatched || copyrightMatched || qArtistWords.length === 0)
       ? 2
       : titleRatio >= 0.5
       ? 1
@@ -619,6 +776,7 @@ function scoreVideoCandidate(
   return {
     score,
     officialChannel,
+    rightsHolderMatch,
     resolvedChannelId: officialMatch?.channel.channelId || cand.channelId,
     resolvedHandle: officialMatch?.channel.handle || cand.channelHandle,
     is4K: tags.is4K,
@@ -726,15 +884,17 @@ async function fetchYouTubeVideoRenderers(searchQuery: string): Promise<RawYtVid
 function compareCandidates(a: MusicVideoCandidate, b: MusicVideoCandidate): number {
   // 1. Exclude shorts, promos, jukeboxes, status videos, covers, reactions, etc.
   if (a.isExcluded !== b.isExcluded) return a.isExcluded ? 1 : -1;
-  // 2. Strong Title + Album/Artist match prevents wrong-song or unrelated viral matches
+  // 2. Strong Title + Album/Artist/Label/Copyright match prevents wrong-song matches
   if (a.metadataTier !== b.metadataTier) return b.metadataTier - a.metadataTier;
-  // 3. Official Video Channels (verified UC... IDs) ALWAYS play first among real matches
+  // 3. Verified officialVideoChannels (UC... IDs) ALWAYS play first among real matches
   if (a.officialChannel !== b.officialChannel) return a.officialChannel ? -1 : 1;
-  // 4. Real Video Song / Official Video / 4K / Full Song (2) > Lyric (1) > Audio (0)
+  // 4. Track Label / Copyright owner channel beats random re-uploads when not in 67-channel list
+  if (a.rightsHolderMatch !== b.rightsHolderMatch) return a.rightsHolderMatch ? -1 : 1;
+  // 5. Real Video / 4K / 1080p / HD Remastered / Full Video Song / Video Song / Music Video / Music Song (2) > Lyric (1) > Audio (0)
   if (a.videoTypeTier !== b.videoTypeTier) return b.videoTypeTier - a.videoTypeTier;
-  // 5. Highest view count FIRST ("First high viewers Video Song to play")
+  // 6. Highest view count FIRST ("Matching high views video")
   if (a.viewCount !== b.viewCount) return b.viewCount - a.viewCount;
-  // 6. Tie-break on full metadata + 4K + Video Official + Video Song + Full Song + Year + Duration score
+  // 7. Tie-break on full metadata + 4K + 1080p + HD Remastered + Video Official + Label + Copyright + Year + Last Title
   return b.score - a.score;
 }
 
@@ -743,6 +903,8 @@ async function resolveMusicVideo(params: {
   title: string;
   album?: string;
   artist: string;
+  label?: string;
+  copyright?: string;
   year?: string;
   durationSec?: number;
   language?: string;
@@ -751,6 +913,8 @@ async function resolveMusicVideo(params: {
   let effectiveTitle = cleanSpaces(params.title);
   let effectiveAlbum = cleanAlbumForQuery(params.album || '');
   let effectiveArtist = cleanSpaces(params.artist);
+  let effectiveLabel = cleanSpaces(params.label || '');
+  let effectiveCopyright = cleanSpaces(params.copyright || '');
   let effectiveYear = extractFourDigitYear(params.year);
   let effectiveDuration = params.durationSec;
 
@@ -830,6 +994,12 @@ async function resolveMusicVideo(params: {
               String(rawItem.year || rawItem.releaseDate || moreInfo.year || moreInfo.release_date || '')
             );
           }
+          if (!effectiveLabel) {
+            effectiveLabel = cleanSpaces(rawItem.label || moreInfo.label);
+          }
+          if (!effectiveCopyright) {
+            effectiveCopyright = cleanSpaces(rawItem.copyright || moreInfo.copyright_text);
+          }
           if (!effectiveDuration && Number(rawItem.duration) > 0) {
             effectiveDuration = Math.round(Number(rawItem.duration));
           }
@@ -903,6 +1073,8 @@ async function resolveMusicVideo(params: {
           title: effectiveTitle,
           album: effectiveAlbum,
           artist: effectiveArtist,
+          label: effectiveLabel,
+          copyright: effectiveCopyright,
           year: effectiveYear,
           durationSec: effectiveDuration,
           language: params.language,
@@ -915,6 +1087,7 @@ async function resolveMusicVideo(params: {
         channelId: scored.resolvedChannelId,
         channelHandle: scored.resolvedHandle,
         officialChannel: scored.officialChannel,
+        rightsHolderMatch: scored.rightsHolderMatch,
         viewCount,
         viewCountLabel,
         is4K: scored.is4K,
@@ -1030,6 +1203,8 @@ async function startServer() {
     const title = cleanSpaces(req.query.title).slice(0, 160);
     const album = cleanSpaces(req.query.album).slice(0, 160);
     const artist = cleanSpaces(req.query.artist).slice(0, 160);
+    const label = cleanSpaces(req.query.label).slice(0, 120);
+    const copyright = cleanSpaces(req.query.copyright).slice(0, 160);
     const year = extractFourDigitYear(cleanSpaces(req.query.year).slice(0, 16));
     const songId = cleanSpaces(req.query.songId).slice(0, 64);
     const language = cleanSpaces(req.query.language).slice(0, 32);
@@ -1045,7 +1220,7 @@ async function startServer() {
       return;
     }
 
-    const cacheKey = `${songId}|${title.toLowerCase()}|${album.toLowerCase()}|${artist.toLowerCase()}|${year}|${language.toLowerCase()}|${officialOnly ? '1' : '0'}`;
+    const cacheKey = `${songId}|${title.toLowerCase()}|${album.toLowerCase()}|${artist.toLowerCase()}|${label.toLowerCase()}|${copyright.toLowerCase()}|${year}|${language.toLowerCase()}|${officialOnly ? '1' : '0'}`;
     const cached = musicVideoCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       res.setHeader('Cache-Control', 'public, max-age=1800');
@@ -1059,6 +1234,8 @@ async function startServer() {
         title,
         album,
         artist,
+        label,
+        copyright,
         year,
         durationSec,
         language,

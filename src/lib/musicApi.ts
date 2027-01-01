@@ -1153,11 +1153,13 @@ export async function resolveTrackMusicVideo(track: Track): Promise<MusicVideoMa
     return match;
   }
 
-  // 2. Resolve via backend /api/music-video (officialVideoChannels first, Title + Album + Artist + Year, highest views first)
+  // 2. Resolve via backend /api/music-video (Title, Album, Artists, Label, Copyright, Year + officialVideoChannels + highest views first)
   const cleanTitle = cleanLyricsQueryTitle(track.title) || decodeHtml(track.title);
   const artistList = extractLyricsArtists(track.artist, track.albumArtist);
   const primaryArtists = artistList.slice(0, 2).join(' ');
   const cleanAlbum = cleanLyricsQueryTitle(track.album || '').replace(/unknown album|local library|single/i, '').trim();
+  const cleanLabel = decodeHtml(track.label || '').trim();
+  const cleanCopyright = decodeHtml(track.copyright || '').trim();
   const yearMatch = String(track.year || track.releaseDate || '').match(/\b(19|20)\d{2}\b/);
   const params = new URLSearchParams({
     songId: track.id,
@@ -1166,6 +1168,12 @@ export async function resolveTrackMusicVideo(track: Track): Promise<MusicVideoMa
   });
   if (cleanAlbum && cleanAlbum.toLowerCase() !== cleanTitle.toLowerCase()) {
     params.set('album', cleanAlbum);
+  }
+  if (cleanLabel) {
+    params.set('label', cleanLabel.slice(0, 120));
+  }
+  if (cleanCopyright) {
+    params.set('copyright', cleanCopyright.slice(0, 160));
   }
   if (yearMatch) {
     params.set('year', yearMatch[0]);
