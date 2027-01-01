@@ -80,6 +80,9 @@ export interface MusicVideoMatch {
   embedUrl?: string;
   title?: string;
   channel?: string;
+  channelId?: string;
+  channelHandle?: string;
+  officialChannel?: boolean;
   durationSec?: number;
   embeddable?: boolean;
   reason?: string;

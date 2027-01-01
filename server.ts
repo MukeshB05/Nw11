@@ -2,6 +2,12 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  findOfficialVideoChannel,
+  getOfficialChannelsByLanguage,
+  isOfficialChannelForLanguage,
+  normalizeYouTubeHandle,
+} from './src/lib/officialVideoChannels.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -220,6 +226,9 @@ interface MusicVideoCandidate {
   videoId: string;
   title: string;
   channel: string;
+  channelId?: string;
+  channelHandle?: string;
+  officialChannel?: boolean;
   durationSec?: number;
   verifiedArtist?: boolean;
   score: number;
@@ -233,6 +242,9 @@ interface MusicVideoResult {
   embedUrl?: string;
   title?: string;
   channel?: string;
+  channelId?: string;
+  channelHandle?: string;
+  officialChannel?: boolean;
   durationSec?: number;
   embeddable?: boolean;
   reason?: string;
@@ -301,13 +313,16 @@ function scoreVideoCandidate(
   cand: {
     title: string;
     channel: string;
+    channelId?: string;
+    channelHandle?: string;
     durationSec?: number;
     verifiedArtist?: boolean;
   },
   targetTitle: string,
   targetArtist: string,
-  targetDuration?: number
-): number {
+  targetDuration?: number,
+  targetLanguage?: string
+): { score: number; officialChannel: boolean; resolvedChannelId?: string; resolvedHandle?: string } {
   const tNorm = cand.title.toLowerCase();
   const cNorm = cand.channel.toLowerCase();
   const qTitleWords = targetTitle
@@ -325,7 +340,14 @@ function scoreVideoCandidate(
 
   if (qTitleWords.length > 0) {
     const titleHits = qTitleWords.filter((w) => tNorm.includes(w)).length;
-    if (titleHits === 0) return -100;
+    if (titleHits === 0) {
+      return {
+        score: -100,
+        officialChannel: false,
+        resolvedChannelId: cand.channelId,
+        resolvedHandle: cand.channelHandle,
+      };
+    }
     const ratio = titleHits / qTitleWords.length;
     score += Math.round(ratio * 45);
     if (ratio < 0.4) score -= 35;
@@ -337,7 +359,31 @@ function scoreVideoCandidate(
   }
 
   if (cand.verifiedArtist) score += 18;
-  if (cNorm.includes('vevo') || cNorm.includes('t-series') || cNorm.includes('sony') || cNorm.includes('think music') || cNorm.includes('sun tv') || cNorm.includes('saregama') || cNorm.includes('yrf') || cNorm.includes('zee music')) {
+
+  const officialMatch = findOfficialVideoChannel({
+    channelId: cand.channelId,
+    channelHandle: cand.channelHandle,
+    channelName: cand.channel,
+  });
+  if (officialMatch) {
+    score += officialMatch.matchedBy === 'id' ? 55 : officialMatch.matchedBy === 'handle' ? 42 : 32;
+    if (isOfficialChannelForLanguage(officialMatch.channel, targetLanguage)) {
+      score += 18;
+    }
+  } else if (
+    cNorm.includes('vevo') ||
+    cNorm.includes('t-series') ||
+    cNorm.includes('sony') ||
+    cNorm.includes('think music') ||
+    cNorm.includes('sun tv') ||
+    cNorm.includes('saregama') ||
+    cNorm.includes('yrf') ||
+    cNorm.includes('zee music') ||
+    cNorm.includes('lahari') ||
+    cNorm.includes('aditya music') ||
+    cNorm.includes('manorama') ||
+    cNorm.includes('goodwill')
+  ) {
     score += 18;
   }
 
@@ -391,7 +437,12 @@ function scoreVideoCandidate(
     }
   }
 
-  return score;
+  return {
+    score,
+    officialChannel: Boolean(officialMatch),
+    resolvedChannelId: officialMatch?.channel.channelId || cand.channelId,
+    resolvedHandle: officialMatch?.channel.handle || cand.channelHandle,
+  };
 }
 
 async function resolveMusicVideo(params: {
@@ -538,7 +589,28 @@ async function resolveMusicVideo(params: {
         | {
             videoId?: string;
             title?: { runs?: Array<{ text?: string }> };
-            ownerText?: { runs?: Array<{ text?: string }> };
+            ownerText?: {
+              runs?: Array<{
+                text?: string;
+                navigationEndpoint?: {
+                  browseEndpoint?: {
+                    browseId?: string;
+                    canonicalBaseUrl?: string;
+                  };
+                };
+              }>;
+            };
+            longBylineText?: {
+              runs?: Array<{
+                text?: string;
+                navigationEndpoint?: {
+                  browseEndpoint?: {
+                    browseId?: string;
+                    canonicalBaseUrl?: string;
+                  };
+                };
+              }>;
+            };
             lengthText?: { simpleText?: string };
             ownerBadges?: Array<{ metadataBadgeRenderer?: { style?: string } }>;
           }
@@ -546,36 +618,51 @@ async function resolveMusicVideo(params: {
       if (!vr?.videoId || !/^[a-zA-Z0-9_-]{11}$/.test(vr.videoId)) continue;
       const vTitle = cleanSpaces(vr.title?.runs?.map((r) => r.text || '').join('') || '');
       if (!vTitle) continue;
-      const channel = cleanSpaces(vr.ownerText?.runs?.map((r) => r.text || '').join('') || '');
+      const ownerRun = vr.ownerText?.runs?.[0] || vr.longBylineText?.runs?.[0];
+      const channel = cleanSpaces(
+        (vr.ownerText?.runs || vr.longBylineText?.runs || []).map((r) => r.text || '').join('')
+      );
+      const rawBrowseId = ownerRun?.navigationEndpoint?.browseEndpoint?.browseId;
+      const channelId =
+        typeof rawBrowseId === 'string' && /^UC[a-zA-Z0-9_-]{22}$/.test(rawBrowseId)
+          ? rawBrowseId
+          : undefined;
+      const channelHandle = normalizeYouTubeHandle(
+        ownerRun?.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl
+      );
       const durSec = parseDurationLabelToSec(vr.lengthText?.simpleText);
       const verifiedArtist = Array.isArray(vr.ownerBadges)
         ? vr.ownerBadges.some((b) =>
             String(b?.metadataBadgeRenderer?.style || '').includes('VERIFIED')
           )
         : false;
-      const score = scoreVideoCandidate(
-        { title: vTitle, channel, durationSec: durSec, verifiedArtist },
+      const scored = scoreVideoCandidate(
+        { title: vTitle, channel, channelId, channelHandle, durationSec: durSec, verifiedArtist },
         effectiveTitle,
         effectiveArtist,
-        effectiveDuration
+        effectiveDuration,
+        params.language
       );
       candidates.push({
         videoId: vr.videoId,
         title: vTitle,
         channel,
+        channelId: scored.resolvedChannelId,
+        channelHandle: scored.resolvedHandle,
+        officialChannel: scored.officialChannel,
         durationSec: durSec,
         verifiedArtist,
-        score,
+        score: scored.score,
       });
-      if (candidates.length >= 10) break;
+      if (candidates.length >= 16) break;
     }
-    if (candidates.length >= 10) break;
+    if (candidates.length >= 16) break;
   }
 
   candidates.sort((a, b) => b.score - a.score);
 
   // Verify top candidates are embeddable via YouTube oEmbed
-  for (const cand of candidates.slice(0, 5)) {
+  for (const cand of candidates.slice(0, 6)) {
     if (cand.score < 10) break;
     const ok = await checkYouTubeEmbeddable(cand.videoId);
     if (ok) {
@@ -587,6 +674,9 @@ async function resolveMusicVideo(params: {
         embedUrl: `https://www.youtube.com/embed/${cand.videoId}`,
         title: cand.title,
         channel: cand.channel,
+        channelId: cand.channelId,
+        channelHandle: cand.channelHandle,
+        officialChannel: cand.officialChannel,
         durationSec: cand.durationSec,
         embeddable: true,
       };
@@ -625,6 +715,17 @@ async function startServer() {
     }
   });
 
+  app.get('/api/music-video/channels', (req: Request, res: Response) => {
+    const language = cleanSpaces(req.query.language).toLowerCase().slice(0, 32);
+    const channels = getOfficialChannelsByLanguage(language || undefined);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.json({
+      count: channels.length,
+      language: language || 'all',
+      channels,
+    });
+  });
+
   app.get('/api/music-video', async (req: Request, res: Response) => {
     const title = cleanSpaces(req.query.title).slice(0, 160);
     const artist = cleanSpaces(req.query.artist).slice(0, 160);
@@ -641,7 +742,7 @@ async function startServer() {
       return;
     }
 
-    const cacheKey = `${songId}|${title.toLowerCase()}|${artist.toLowerCase()}`;
+    const cacheKey = `${songId}|${title.toLowerCase()}|${artist.toLowerCase()}|${language.toLowerCase()}`;
     const cached = musicVideoCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       res.setHeader('Cache-Control', 'public, max-age=1800');

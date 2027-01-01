@@ -869,11 +869,12 @@ export function FullPlayer({
               <p className="text-xs sm:text-sm text-zinc-300 truncate">
                 {track.artist}
                 {videoMatch?.available && videoMatch.channel ? ` · ${videoMatch.channel}` : ''}
+                {videoMatch?.available && videoMatch.channelHandle ? ` (${videoMatch.channelHandle})` : ''}
               </p>
               <p className="text-[11px] sm:text-xs text-zinc-500 truncate flex items-center justify-center gap-2">
                 <span>
                   {videoMatch?.available
-                    ? `Official Music Video${videoMatch.title ? ` · ${videoMatch.title}` : ''}`
+                    ? `${videoMatch.officialChannel ? 'Verified Official Channel' : 'Music Video'}${videoMatch.title ? ` · ${videoMatch.title}` : ''}`
                     : videoLoading
                     ? 'Matching Official Music Video...'
                     : 'Audio Fallback Ready'}
