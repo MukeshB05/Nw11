@@ -404,8 +404,11 @@ function extractWords(raw: string): string[] {
 }
 
 function detectVideoTags(titleNorm: string): {
+  is8K: boolean;
   is4K: boolean;
   is1080p: boolean;
+  isHDVideoSong: boolean;
+  has8KSong: boolean;
   isRemastered: boolean;
   hasVideoOfficial: boolean;
   hasMusicVideoSongs: boolean;
@@ -417,20 +420,26 @@ function detectVideoTags(titleNorm: string): {
   isAudioOnly: boolean;
   videoTag?: string;
 } {
-  const is4K = /\b(4k|uhd|2160p|ultra\s*hd|8k|4320p)\b/i.test(titleNorm);
+  const is8K = /\b(8k|4320p)\b/i.test(titleNorm);
+  const hasPure4K = /\b(4k|uhd|2160p|ultra\s*hd)\b/i.test(titleNorm);
+  const is4K = is8K || hasPure4K;
   const is1080p = /\b(1080p?|full\s*hd|fhd)\b/i.test(titleNorm);
-  const isRemastered = /\b(hd\s+remastered|4k\s+remastered|remastered)\b/i.test(titleNorm);
+  const isRemastered = /\b(hd\s+remastered|4k\s+remastered|8k\s+remastered|remastered)\b/i.test(titleNorm);
   const hasVideoOfficial =
-    /\b(official\s+(?:music\s+|4k\s+|1080p?\s+|full\s+|hd\s+)?video(?:\s+songs?)?|video\s+official|official\s+4k)\b/i.test(
+    /\b(official\s+(?:music\s+|8k\s+|4k\s+|1080p?\s+|full\s+|hd\s+)?video(?:\s+songs?)?|video\s+official|official\s+(?:8k|4k))\b/i.test(
       titleNorm
     );
   const hasMusicVideoSongs = /\b(music\s+video(?:\s+songs?)?)\b/i.test(titleNorm);
   const hasMusicSong = /\b(music\s+songs?)\b/i.test(titleNorm);
+  const has8KSong = /\b8k(?:\s*\/\s*4k)?\s+(?:full\s+|video\s+)?songs?\b/i.test(titleNorm);
   const hasVideoSong =
-    /\b((?:4k\s+|1080p?\s+|full\s+|hd\s+)?video\s+songs?(?:\s+4k|\s+1080p?)?|full\s+video(?:\s+songs?)?)\b/i.test(
+    /\b((?:8k(?:\s*\/\s*4k)?\s+|4k\s+|1080p?\s+|full\s+|hd\s+)?video\s+songs?(?:\s+8k|\s+4k|\s+1080p?|\s+hd)?|full\s+video(?:\s+songs?)?)\b/i.test(
       titleNorm
     );
-  const hasFullSong = /\b(full\s+(?:video\s+|4k\s+|1080p?\s+|hd\s+)?song)\b/i.test(titleNorm);
+  const isHDVideoSong =
+    /\b(hd\s+(?:full\s+)?video\s+songs?|video\s+songs?\s*(?:\||-|\u2013)?\s*hd(?:\s+video)?)\b/i.test(titleNorm) ||
+    (/\b(hd|full\s*hd)\b/i.test(titleNorm) && hasVideoSong && !is4K && !is1080p && !isRemastered);
+  const hasFullSong = /\b(full\s+(?:video\s+|8k\s+|4k\s+|1080p?\s+|hd\s+)?song)\b/i.test(titleNorm);
   const hasBareVideo = /\bvideo\b/i.test(titleNorm);
 
   const isLyricOnly =
@@ -444,15 +453,21 @@ function detectVideoTags(titleNorm: string): {
     !hasMusicVideoSongs;
 
   let videoTag: string | undefined;
-  if (isRemastered && (hasVideoSong || hasVideoOfficial || hasMusicVideoSongs)) {
-    videoTag = is4K ? '4K Video Song | Remastered' : 'Video Song | HD Remastered';
-  } else if (is4K && hasVideoOfficial) {
+  if (is8K && (hasVideoSong || hasVideoOfficial || hasMusicVideoSongs)) {
+    videoTag = hasPure4K ? '8K/4K Video Song' : '8K Video Song';
+  } else if (is8K && (has8KSong || hasFullSong)) {
+    videoTag = '8K Song';
+  } else if (is8K) {
+    videoTag = '8K Video';
+  } else if (isRemastered && (hasVideoSong || hasVideoOfficial || hasMusicVideoSongs)) {
+    videoTag = hasPure4K ? '4K Video Song | Remastered' : 'Video Song | HD Remastered';
+  } else if (hasPure4K && hasVideoOfficial) {
     videoTag = 'Official 4K Video Song';
-  } else if (is4K && (hasVideoSong || hasMusicVideoSongs)) {
+  } else if (hasPure4K && (hasVideoSong || hasMusicVideoSongs)) {
     videoTag = '4K Video Song';
-  } else if (is4K && hasFullSong) {
+  } else if (hasPure4K && hasFullSong) {
     videoTag = '4K Full Song';
-  } else if (is4K) {
+  } else if (hasPure4K) {
     videoTag = '4K Video';
   } else if (is1080p && (hasVideoSong || hasVideoOfficial)) {
     videoTag = '1080p Video Song';
@@ -460,6 +475,8 @@ function detectVideoTags(titleNorm: string): {
     videoTag = '1080p Video';
   } else if (isRemastered) {
     videoTag = 'HD Remastered';
+  } else if (isHDVideoSong) {
+    videoTag = 'HD Video Song';
   } else if (hasVideoOfficial && hasFullSong) {
     videoTag = 'Full Video Song';
   } else if (hasVideoOfficial) {
@@ -477,8 +494,11 @@ function detectVideoTags(titleNorm: string): {
   }
 
   return {
+    is8K,
     is4K,
     is1080p,
+    isHDVideoSong,
+    has8KSong,
     isRemastered,
     hasVideoOfficial,
     hasMusicVideoSongs,
@@ -695,17 +715,20 @@ function scoreVideoCandidate(
     score += 14;
   }
 
-  // Video format priority: Music Song, Music Video, Music Video songs, 4K Video Song,
-  // Video Official, Video Song, Video, Video Song 4K, 1080p, 1080 Video Song,
-  // Full Video Song, Video Song | HD Remastered
+  // Video format priority: Music Song, Music Video, Music Video songs, 8K Video Song, 8K Song,
+  // 4K Video Song, Video Official, Video Song, Video, Video Song 4K, 1080p, 1080 Video Song,
+  // HD Video Song, Full Video Song, Video Song | HD Remastered
   if (tags.hasVideoOfficial) score += 30;
   if (tags.hasVideoSong) score += 26;
   if (tags.hasMusicVideoSongs) score += 24;
   if (tags.hasFullSong) score += 20;
   if (tags.hasMusicSong) score += 12;
   if (tags.hasBareVideo && !tags.hasVideoOfficial && !tags.hasVideoSong && !tags.hasMusicVideoSongs) score += 10;
-  if (tags.is4K) score += 24;
+  if (tags.is8K) score += 28;
+  else if (tags.is4K) score += 24;
+  if (tags.has8KSong) score += 16;
   if (tags.is1080p) score += 14;
+  if (tags.isHDVideoSong) score += 18;
   if (tags.isRemastered) score += 18;
 
   let videoTypeTier = 2;
