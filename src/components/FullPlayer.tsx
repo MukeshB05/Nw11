@@ -874,7 +874,14 @@ export function FullPlayer({
               <p className="text-[11px] sm:text-xs text-zinc-500 truncate flex items-center justify-center gap-2">
                 <span>
                   {videoMatch?.available
-                    ? `${videoMatch.officialChannel ? 'Verified Official Channel' : 'Music Video'}${videoMatch.title ? ` · ${videoMatch.title}` : ''}`
+                    ? [
+                        videoMatch.officialChannel ? 'Verified Official Channel' : 'Music Video',
+                        videoMatch.videoTag,
+                        videoMatch.viewCountLabel,
+                        videoMatch.title,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
                     : videoLoading
                     ? 'Matching Official Music Video...'
                     : 'Audio Fallback Ready'}

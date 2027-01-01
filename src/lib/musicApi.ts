@@ -1153,14 +1153,23 @@ export async function resolveTrackMusicVideo(track: Track): Promise<MusicVideoMa
     return match;
   }
 
-  // 2. Resolve via backend /api/music-video (checks dreamly5api detail + verified embeddable YouTube match)
+  // 2. Resolve via backend /api/music-video (officialVideoChannels first, Title + Album + Artist + Year, highest views first)
   const cleanTitle = cleanLyricsQueryTitle(track.title) || decodeHtml(track.title);
-  const primaryArtist = extractLyricsArtists(track.artist, track.albumArtist)[0] || '';
+  const artistList = extractLyricsArtists(track.artist, track.albumArtist);
+  const primaryArtists = artistList.slice(0, 2).join(' ');
+  const cleanAlbum = cleanLyricsQueryTitle(track.album || '').replace(/unknown album|local library|single/i, '').trim();
+  const yearMatch = String(track.year || track.releaseDate || '').match(/\b(19|20)\d{2}\b/);
   const params = new URLSearchParams({
     songId: track.id,
     title: cleanTitle,
-    artist: primaryArtist,
+    artist: primaryArtists,
   });
+  if (cleanAlbum && cleanAlbum.toLowerCase() !== cleanTitle.toLowerCase()) {
+    params.set('album', cleanAlbum);
+  }
+  if (yearMatch) {
+    params.set('year', yearMatch[0]);
+  }
   if (track.duration > 0) {
     params.set('duration', String(Math.round(track.duration)));
   }

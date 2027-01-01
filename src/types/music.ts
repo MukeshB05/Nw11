@@ -83,6 +83,10 @@ export interface MusicVideoMatch {
   channelId?: string;
   channelHandle?: string;
   officialChannel?: boolean;
+  viewCount?: number;
+  viewCountLabel?: string;
+  is4K?: boolean;
+  videoTag?: string;
   durationSec?: number;
   embeddable?: boolean;
   reason?: string;
